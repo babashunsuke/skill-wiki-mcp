@@ -9,6 +9,7 @@ data/
 *.db-wal
 *.db-shm
 config.yaml
+deploy/caddy/config.yaml
 !deploy/config.example.yaml
 
 # Editor / OS

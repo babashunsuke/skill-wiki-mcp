@@ -1,0 +1,6 @@
+{$SKILL_WIKI_DOMAIN::80} {
+	# Disable response buffering so MCP Streamable HTTP SSE events flush immediately.
+	reverse_proxy skill-wiki-mcp:8080 {
+		flush_interval -1
+	}
+}

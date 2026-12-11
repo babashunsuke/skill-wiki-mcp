@@ -39,6 +39,7 @@ VERSION=v0.4.0 ./scripts/package.sh
 
 See:
 - [docs/usage-guide.md](docs/usage-guide.md) — Step-by-step usage guide (Japanese)
+- [deploy/caddy/README.md](deploy/caddy/README.md) — One-command Docker Compose / Ubuntu + Caddy deployment
 - [deploy/mcp-clients/README.md](deploy/mcp-clients/README.md) — MCP client setup (Hermes, Pi, Kiro)
 - [docs/backup-restore.md](docs/backup-restore.md) — Backup and restore instructions
 
