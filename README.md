@@ -12,12 +12,23 @@ A Go MCP server for centrally managing Agent Skills across projects and AI agent
 
 ## Quick Start
 
+### Linux (`linux/amd64`)
 ```bash
-# Build
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o skill-wiki-mcp ./cmd/skill-wiki-mcp
-
-# Run with config
 ./skill-wiki-mcp -config deploy/config.example.yaml
+```
+
+### Windows (`windows/amd64`)
+```powershell
+$env:CGO_ENABLED="0"; $env:GOOS="windows"; $env:GOARCH="amd64"
+go build -o skill-wiki-mcp.exe ./cmd/skill-wiki-mcp
+.\deploy\start-windows.ps1
+```
+
+### Build Release Packages
+```bash
+VERSION=v0.4.0 ./scripts/package.sh
+# Outputs dist/skill-wiki-mcp-v0.4.0-linux-amd64.tar.gz and dist/skill-wiki-mcp-v0.4.0-windows-amd64.zip
 ```
 
 See:

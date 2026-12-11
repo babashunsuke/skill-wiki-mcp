@@ -1,6 +1,7 @@
-# Binaries
+# Binaries & packages
 skill-wiki-mcp
 *.exe
+dist/
 
 # Runtime data & local config
 data/
