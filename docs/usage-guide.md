@@ -1,0 +1,171 @@
+# `skill-wiki-mcp` 使い方ガイド
+
+`skill-wiki-mcp` は、複数のプロジェクトや AI エージェント（Hermes、Pi、Kiro など）に散らばった **Agent Skills（`SKILL.md` と関連ファイル）** を一元管理し、Karpathy の **LLM Wiki 方式** に従って知識を体系化・再利用するための MCP サーバーです。
+
+---
+
+## 1. 全体イメージ（3層アーキテクチャ）
+
+サーバー内のデータは Git リポジトリと SQLite で管理され、以下の 3 層に分かれています。
+
+```mermaid
+flowchart LR
+    A["AIエージェント<br/>(Hermes / Pi / Kiro)"] -->|"1. skill_register<br/>(MCP Streamable HTTP)"| B["Raw Sources<br/>raw/skills/ (原本・不変)"]
+    B -->|"2. ingest_begin -> wiki_create/update -> ingest_commit"| C["Wiki<br/>wiki/ + SCHEMA.md + index.md"]
+    C -->|"3. 汎用Skillドラフト生成 & admin承認<br/>(skill_publish)"| D["Published Skills<br/>published/skills/ (公開用)"]
+    D -->|"skill_search / skill_get / SEP-2640"| A
+```
+
+1. **Raw Sources (`raw/skills/`)**: 取り込んだ `SKILL.md` や `scripts/` を変更せずバージョン単位で保存します。
+2. **Wiki (`wiki/`)**: AI エージェントが複数 Skills の知識を統合して作成する横断ナレッジベースです。すべての記事に出典（Skill ID・バージョン）が記録されます。
+3. **Published Skills (`published/skills/`)**: Wiki から作られた汎用 Skill のうち、レビュー承認されたものだけが公開されます。
+
+---
+
+## 2. クイックスタート（ローカル起動）
+
+### Step 1: ビルド
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o skill-wiki-mcp ./cmd/skill-wiki-mcp
+```
+
+### Step 2: 認証トークンと設定ファイルの準備
+
+`skill-wiki-mcp` は Bearer Token の SHA-256 ハッシュを設定ファイルに保存します（平文トークンをサーバー設定に残さない設計です）。
+
+```bash
+# 1. トークンを決めて SHA-256 ハッシュを生成
+export SKILL_WIKI_TOKEN="my-secret-token-change-me"
+printf '%s' "$SKILL_WIKI_TOKEN" | sha256sum
+```
+
+`config.yaml` を作成します（[deploy/config.example.yaml](../deploy/config.example.yaml) をコピーして編集）：
+
+```yaml
+server:
+  listen_addr: "127.0.0.1:8080"   # Tailscale利用時はTailscale IPを指定
+  data_dir: "./data"
+  git_enabled: true
+
+auth:
+  allow_anonymous_readonly: false
+  tokens:
+    - id: "admin-1"
+      name: "my-admin"
+      token_hash: "<上で生成した64文字のSHA-256ハッシュ>"
+      role: "admin"               # readonly / editor / admin
+      projects: ["*"]             # ["*"] または ["proj-a", "proj-b"]
+```
+
+### Step 3: サーバー起動と疎通確認
+
+```bash
+./skill-wiki-mcp -config config.yaml
+```
+
+別ターミナルからヘルスチェックを確認します：
+
+```bash
+curl http://127.0.0.1:8080/healthz
+# => {"status":"ok"}
+```
+
+---
+
+## 3. 本番環境（Ubuntu + systemd + Tailscale）への導入
+
+Ubuntu サーバーに常駐サービスとして導入する場合は付属スクリプトを使用できます：
+
+```bash
+sudo ./deploy/install.sh
+sudo nano /etc/skill-wiki-mcp/config.yaml   # listen_addr や token_hash を設定
+sudo systemctl enable --now skill-wiki-mcp
+sudo systemctl status skill-wiki-mcp
+```
+
+> [!TIP]
+> セキュリティ上、インターネットへの直接公開は避け、Tailscale / Headscale 経由のプライベート IP にバインドすることを推奨します。
+
+---
+
+## 4. AI エージェント（Hermes / Pi / Kiro）からの接続
+
+### MCP クライアント設定
+
+クライアント側の MCP 設定に Streamable HTTP エンドポイントと Bearer Token を登録します。
+
+```json
+{
+  "mcpServers": {
+    "skill-wiki": {
+      "type": "http",
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SKILL_WIKI_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+### エージェント用メタ Skill の導入（推奨）
+
+以下の 2 つの Skill をエージェントのスキルディレクトリ（`.agents/skills/`、`.pi/skills/`、`.kiro/skills/` 等）にコピーしておくと、AI エージェントが手順を迷わず実行できます。
+
+- [skills/skill-wiki-ingest/SKILL.md](../skills/skill-wiki-ingest/SKILL.md): ワークスペース内の `SKILL.md` を自動発見して登録・Wiki化する手順
+- [skills/skill-wiki-search/SKILL.md](../skills/skill-wiki-search/SKILL.md): 必要な知識だけを段階的に検索・取得する手順
+
+---
+
+## 5. 基本的な使い方（エージェントへの指示例）
+
+### ① プロジェクト内の Skills を登録する
+AI エージェントに次のように指示します：
+> 「このリポジトリの `.agents/skills/` と `.claude/skills/` にある Skill を `skill-wiki` にプロジェクト名 `my-app` で登録して」
+
+エージェントは内部で `skill_register` を呼び出し、`SKILL.md` と `scripts/`・`references/` などをサーバーへ転送します（秘密鍵や API キーが含まれている場合は自動でブロックされます）。
+
+### ② 蓄積された知識を Wiki 化する
+> 「登録した `my-app` の Skills を調査して、`skill-wiki` の Wiki に統合して」
+
+エージェントは以下のトランザクション手順で安全に Wiki を更新します：
+1. `ingest_begin` でセッション開始＆`SCHEMA.md` ルールを取得
+2. `ingest_context` で対象 Skill と関連する既存 Wiki を取得
+3. `wiki_create` / `wiki_update` で記事をステージング（この時点では本番未反映）
+4. `ingest_commit` で一括反映＆Git コミット（途中中断時は `ingest_abort` でロールバック）
+
+### ③ 別のプロジェクトから検索・再利用する
+> 「`systemd` のデプロイ手順について `skill-wiki` から検索して教えて」
+
+エージェントは `skill_search` / `wiki_search` で概要だけを先に確認し、必要なものだけ `skill_get` / `wiki_read` / `skill_read_file` で読み込みます（コンテキスト消費を抑える設計）。
+
+### ④ バージョン更新・公開・ロールバック
+- **新バージョン登録**: `editor` 権限で `skill_update`（旧バージョンは `raw/` に保持）
+- **公開承認**: `admin` 権限で `skill_publish`（`target_status: "published"` にすると `published/skills/` へ公開）
+- **切り戻し**: `admin` 権限で `skill_rollback`
+
+---
+
+## 6. Web 管理画面 (`/ui`)
+
+ブラウザ（または `Authorization: Bearer <token>` ヘッダを付与できるツール）から以下の管理画面にアクセスできます：
+
+| パス | 機能 |
+| :--- | :--- |
+| `/ui` | サーバー稼働状況、Git コミット、プロジェクト/カテゴリー別件数、レビュー待ちドラフト |
+| `/ui/skills` | Skills 一覧・全文検索・プロジェクト/カテゴリー絞り込み |
+| `/ui/skills/{id}` | `SKILL.md` 閲覧、登録元確認、バージョン履歴、公開/非公開切替（`admin`） |
+| `/ui/wiki` | Wiki 記事検索・一覧 |
+| `/ui/wiki/{slug}` | Wiki 記事閲覧、出典 Skill リンク、関連記事リンク |
+| `/ui/conflicts` | 矛盾（コンフリクト）やリンク切れ等の整合性チェック結果 |
+
+---
+
+## 7. 権限（RBAC）早見表
+
+| ロール | 検索・閲覧 (`skill_search`, `wiki_read` 等) | 登録・Wiki化 (`skill_register`, `ingest_*` 等) | 公開・ロールバック (`skill_publish`, `skill_rollback`) |
+| :--- | :---: | :---: | :---: |
+| `readonly` | ○（許可プロジェクトのみ） | × | × |
+| `editor` | ○（許可プロジェクトのみ） | ○（許可プロジェクトのみ） | × |
+| `admin` | ○（許可プロジェクトのみ） | ○（許可プロジェクトのみ） | ○ |

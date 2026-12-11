@@ -1,0 +1,29 @@
+server:
+  # Bind to localhost or your Tailscale/Headscale IP (never expose directly to public internet)
+  listen_addr: "127.0.0.1:8080"
+  data_dir: "/var/lib/skill-wiki-mcp"
+  max_file_size_bytes: 1048576      # 1 MiB per file
+  max_skill_size_bytes: 10485760   # 10 MiB per skill
+  git_enabled: true
+  git_author_name: "skill-wiki-mcp"
+  git_author_email: "skill-wiki-mcp@localhost"
+
+auth:
+  allow_anonymous_readonly: false
+  tokens:
+    # Generate token_hash via: printf '%s' 'YOUR_SECRET_TOKEN' | sha256sum
+    - id: "admin-1"
+      name: "admin"
+      token_hash: "REPLACE_WITH_SHA256_HEX"
+      role: "admin"
+      projects: ["*"]
+    - id: "hermes-editor"
+      name: "hermes"
+      token_hash: "REPLACE_WITH_SHA256_HEX"
+      role: "editor"
+      projects: ["*"]
+    - id: "kiro-readonly"
+      name: "kiro"
+      token_hash: "REPLACE_WITH_SHA256_HEX"
+      role: "readonly"
+      projects: ["alpha", "beta"]

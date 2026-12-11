@@ -1,0 +1,18 @@
+# Binaries
+skill-wiki-mcp
+*.exe
+
+# Runtime data & local config
+data/
+*.db
+*.db-wal
+*.db-shm
+config.yaml
+!deploy/config.example.yaml
+
+# Editor / OS
+.DS_Store
+*.swp
+
+# Local development spec
+howtomake.txt
