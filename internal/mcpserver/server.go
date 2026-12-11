@@ -100,7 +100,7 @@ func (s *Server) HTTPHandler(authenticator *auth.Authenticator) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", authenticator.Middleware(s.sep2640HTTPMiddleware(streamHandler)))
-	sessions := auth.NewSessionManager(authenticator)
+	sessions := auth.NewSessionManager(authenticator, s.cfg.Auth.SessionSecret)
 	webHandler := web.NewHandler(s.store, s.repo, sessions, s.embedder, s.startedAt)
 	webHandler.RegisterRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

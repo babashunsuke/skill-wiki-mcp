@@ -43,6 +43,7 @@ type ServerConfig struct {
 // AuthConfig defines Bearer token authentication and RBAC settings.
 type AuthConfig struct {
 	AllowAnonymousReadonly bool          `yaml:"allow_anonymous_readonly"`
+	SessionSecret          string        `yaml:"session_secret,omitempty"`
 	Tokens                 []TokenConfig `yaml:"tokens"`
 }
 
@@ -97,6 +98,9 @@ func Load(path string) (*Config, error) {
 	}
 	if envAddr := os.Getenv("SKILL_WIKI_LISTEN_ADDR"); envAddr != "" {
 		cfg.Server.ListenAddr = envAddr
+	}
+	if envSecret := os.Getenv("SKILL_WIKI_SESSION_SECRET"); envSecret != "" {
+		cfg.Auth.SessionSecret = envSecret
 	}
 	if cfg.Embedding.APIKey == "" && cfg.Embedding.APIKeyEnv != "" {
 		cfg.Embedding.APIKey = os.Getenv(cfg.Embedding.APIKeyEnv)

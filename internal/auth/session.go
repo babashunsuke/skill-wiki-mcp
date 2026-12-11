@@ -25,9 +25,15 @@ type SessionManager struct {
 }
 
 // NewSessionManager creates a SessionManager backed by Authenticator.
-func NewSessionManager(a *Authenticator) *SessionManager {
+// If sessionSecret is non-empty, it derives a persistent HMAC key so browser sessions survive restarts.
+func NewSessionManager(a *Authenticator, sessionSecret string) *SessionManager {
 	key := make([]byte, 32)
-	_, _ = rand.Read(key)
+	if sessionSecret != "" {
+		sum := sha256.Sum256([]byte(sessionSecret))
+		copy(key, sum[:])
+	} else {
+		_, _ = rand.Read(key)
+	}
 	return &SessionManager{
 		secret: key,
 		auth:   a,

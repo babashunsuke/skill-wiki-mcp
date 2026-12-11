@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -72,11 +73,11 @@ func (h *Handler) handleMaintenanceIntegrity(w http.ResponseWriter, r *http.Requ
 	}
 	res, err := h.store.IntegrityCheck(r.Context())
 	if err != nil {
-		http.Redirect(w, r, "/ui/maintenance?err="+err.Error(), http.StatusSeeOther)
+		redirectMaintenanceErr(w, r, err.Error())
 		return
 	}
 	_ = h.store.RecordAudit(r.Context(), p.TokenID, string(p.Role), "ui_db_integrity", "db", "sqlite", "ok", map[string]string{"result": res})
-	http.Redirect(w, r, "/ui/maintenance?msg=integrity_check:+"+res, http.StatusSeeOther)
+	http.Redirect(w, r, "/ui/maintenance?msg="+url.QueryEscape("integrity_check: "+res), http.StatusSeeOther)
 }
 
 func (h *Handler) handleMaintenanceOptimize(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +90,7 @@ func (h *Handler) handleMaintenanceOptimize(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := h.store.OptimizeAndVacuum(r.Context()); err != nil {
-		http.Redirect(w, r, "/ui/maintenance?err="+err.Error(), http.StatusSeeOther)
+		redirectMaintenanceErr(w, r, err.Error())
 		return
 	}
 	_ = h.store.RecordAudit(r.Context(), p.TokenID, string(p.Role), "ui_db_optimize", "db", "sqlite", "ok", nil)
@@ -152,15 +153,16 @@ func (h *Handler) handleExportDB(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data, err := os.ReadFile(tmpFile)
+	f, err := os.Open(tmpFile)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	defer func() { _ = f.Close() }()
 	_ = h.store.RecordAudit(r.Context(), p.TokenID, string(p.Role), "ui_export_db", "db", "sqlite", "ok", nil)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="skill-wiki.db"`)
-	_, _ = w.Write(data)
+	_, _ = io.Copy(w, f)
 }
 
 func (h *Handler) handleExportRepo(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +295,7 @@ func (h *Handler) handleImportSkill(w http.ResponseWriter, r *http.Request) {
 	skillSlug := security.Slugify(name)
 	storageRelDir := storage.RawSkillRelDir(projectSlug, skillSlug, version)
 	if err := h.repo.WriteRawSkill(r.Context(), storageRelDir, payloads, fmt.Sprintf("skill: ui import %s/%s v%s", projectSlug, skillSlug, version)); err != nil {
-		http.Redirect(w, r, "/ui/maintenance?err="+err.Error(), http.StatusSeeOther)
+		redirectMaintenanceErr(w, r, err.Error())
 		return
 	}
 
@@ -342,7 +344,7 @@ func (h *Handler) handleImportSkill(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		_ = h.repo.RemoveRawSkillDir(storageRelDir)
-		http.Redirect(w, r, "/ui/maintenance?err="+err.Error(), http.StatusSeeOther)
+		redirectMaintenanceErr(w, r, err.Error())
 		return
 	}
 	_ = h.store.RecordAudit(r.Context(), p.TokenID, string(p.Role), "ui_import_skill", "skill", skillID, "ok", map[string]string{"project": project, "slug": skillSlug})
@@ -386,7 +388,11 @@ func (h *Handler) handleWikiMerge(w http.ResponseWriter, r *http.Request) {
 		existingCL, _ := h.repo.ReadRepoFile("changelog.md")
 		msg := fmt.Sprintf("wiki: merge %s into %s", sourceSlug, targetSlug)
 		files["changelog.md"] = wiki.AppendChangelog(existingCL, msg)
-		_, _ = h.repo.WriteAndCommitFiles(ctx, files, msg)
+		if _, err := h.repo.WriteAndCommitFiles(ctx, files, msg); err != nil {
+			_ = h.store.RecordAudit(ctx, p.TokenID, string(p.Role), "ui_wiki_merge", "wiki", art.ID, "error", map[string]string{"error": err.Error()})
+			http.Error(w, "write merged wiki files: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 
 		_ = h.store.RecordAudit(ctx, p.TokenID, string(p.Role), "ui_wiki_merge", "wiki", art.ID, "ok", map[string]string{"target": targetSlug, "source": sourceSlug})
 		http.Redirect(w, r, "/ui/wiki/"+art.Slug, http.StatusSeeOther)
@@ -427,6 +433,10 @@ func (h *Handler) handleWikiMerge(w http.ResponseWriter, r *http.Request) {
 		"SourceContent": sourceContent,
 		"CSRFToken":     csrfToken,
 	})
+}
+
+func redirectMaintenanceErr(w http.ResponseWriter, r *http.Request, errMsg string) {
+	http.Redirect(w, r, "/ui/maintenance?err="+url.QueryEscape(errMsg), http.StatusSeeOther)
 }
 
 var _ = context.Background

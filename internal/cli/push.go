@@ -245,7 +245,13 @@ func RunPush(args []string) error {
 			return fmt.Errorf("register %s: %w", sk.Name, err)
 		}
 		if res.IsError {
-			fmt.Printf("[SKIP/ERR] %s (%s)\n", sk.Name, sk.SourcePath)
+			var errMsgs []string
+			for _, c := range res.Content {
+				if tc, ok := c.(*mcp.TextContent); ok && tc.Text != "" {
+					errMsgs = append(errMsgs, tc.Text)
+				}
+			}
+			fmt.Printf("[SKIP/ERR] %s (%s): %s\n", sk.Name, sk.SourcePath, strings.Join(errMsgs, "; "))
 			continue
 		}
 		fmt.Printf("[OK] %s (%s, %d files)\n", sk.Name, sk.SourcePath, len(sk.Files))
