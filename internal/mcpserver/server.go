@@ -82,8 +82,9 @@ func (s *Server) HTTPHandler(authenticator *auth.Authenticator) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", authenticator.Middleware(s.sep2640HTTPMiddleware(streamHandler)))
-	webHandler := web.NewHandler(s.store, s.repo, s.startedAt)
-	webHandler.RegisterRoutes(mux, authenticator.Middleware)
+	sessions := auth.NewSessionManager(authenticator)
+	webHandler := web.NewHandler(s.store, s.repo, sessions, s.startedAt)
+	webHandler.RegisterRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/ui", http.StatusFound)

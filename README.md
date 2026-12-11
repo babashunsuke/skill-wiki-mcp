@@ -31,6 +31,11 @@ go build -o skill-wiki-mcp.exe ./cmd/skill-wiki-mcp
 .\deploy\start-windows.ps1
 ```
 
+### Sync Local Skills via CLI (`push`)
+```bash
+./skill-wiki-mcp push -dir . -project my-app -url http://127.0.0.1:8080/mcp -token "$SKILL_WIKI_TOKEN"
+```
+
 ### Build Release Packages
 ```bash
 VERSION=v0.4.0 ./scripts/package.sh

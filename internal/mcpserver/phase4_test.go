@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"testing"
@@ -74,6 +75,41 @@ func TestPhase4WebUIAndSEP2640(t *testing.T) {
 	_ = postResp.Body.Close()
 	if postResp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expected 303 redirect after publish, got %d", postResp.StatusCode)
+	}
+
+	// 3b. Browser cookie login + CSRF protection on /ui/login and /ui/skills/{id}/publish.
+	jar, _ := cookiejar.New(nil)
+	browser := &http.Client{
+		Jar:           jar,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	loginForm := url.Values{"token": {"tok-admin"}}
+	loginResp, err := browser.PostForm(httpSrv.URL+"/ui/login", loginForm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expected 303 after /ui/login, got %d", loginResp.StatusCode)
+	}
+
+	uiDash, err := browser.Get(httpSrv.URL + "/ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = uiDash.Body.Close()
+	if uiDash.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on cookie-authenticated /ui, got %d", uiDash.StatusCode)
+	}
+
+	// POST without CSRF token must be rejected with 403.
+	noCSRFResp, err := browser.PostForm(httpSrv.URL+"/ui/skills/"+regOut.SkillID+"/publish", url.Values{"target_status": {"draft"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noCSRFResp.Body.Close()
+	if noCSRFResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when CSRF token is missing, got %d", noCSRFResp.StatusCode)
 	}
 
 	// 4. SEP-2640 skills/list and skills/get over Streamable HTTP JSON-RPC.

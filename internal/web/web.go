@@ -18,13 +18,15 @@ import (
 type Handler struct {
 	store     *store.Store
 	repo      *storage.Repo
+	sessions  *auth.SessionManager
 	startedAt time.Time
 	tmpl      *template.Template
 }
 
 // NewHandler constructs the Web UI handler with parsed HTML templates.
-func NewHandler(st *store.Store, repo *storage.Repo, startedAt time.Time) *Handler {
+func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManager, startedAt time.Time) *Handler {
 	tmpl := template.Must(template.New("layout").Parse(baseLayoutHTML))
+	template.Must(tmpl.New("login").Parse(loginHTML))
 	template.Must(tmpl.New("dashboard").Parse(dashboardHTML))
 	template.Must(tmpl.New("skills").Parse(skillsHTML))
 	template.Must(tmpl.New("skill_detail").Parse(skillDetailHTML))
@@ -35,19 +37,51 @@ func NewHandler(st *store.Store, repo *storage.Repo, startedAt time.Time) *Handl
 	return &Handler{
 		store:     st,
 		repo:      repo,
+		sessions:  sessions,
 		startedAt: startedAt,
 		tmpl:      tmpl,
 	}
 }
 
 // RegisterRoutes mounts all Web UI routes onto mux.
-func (h *Handler) RegisterRoutes(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	wrap := h.sessions.UIMiddleware
+	mux.HandleFunc("/ui/login", h.handleLogin)
+	mux.HandleFunc("/ui/logout", h.handleLogout)
 	mux.Handle("/ui", wrap(http.HandlerFunc(h.handleDashboard)))
 	mux.Handle("/ui/skills", wrap(http.HandlerFunc(h.handleSkills)))
 	mux.Handle("/ui/skills/", wrap(http.HandlerFunc(h.handleSkillDetailOrAction)))
 	mux.Handle("/ui/wiki", wrap(http.HandlerFunc(h.handleWikiList)))
 	mux.Handle("/ui/wiki/", wrap(http.HandlerFunc(h.handleWikiDetail)))
 	mux.Handle("/ui/conflicts", wrap(http.HandlerFunc(h.handleConflicts)))
+}
+
+func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		h.render(w, "login", map[string]any{"Title": "Login", "Error": ""})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	token := strings.TrimSpace(r.FormValue("token"))
+	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	sessCookie, csrfCookie, ok := h.sessions.CreateSessionCookies(token, secure)
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		h.render(w, "login", map[string]any{"Title": "Login", "Error": "Invalid Bearer token"})
+		return
+	}
+	http.SetCookie(w, sessCookie)
+	http.SetCookie(w, csrfCookie)
+	http.Redirect(w, r, "/ui", http.StatusSeeOther)
+}
+
+func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookieName, Value: "", Path: "/ui", MaxAge: -1, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: auth.CSRFCookieName, Value: "", Path: "/ui", MaxAge: -1})
+	http.Redirect(w, r, "/ui/login", http.StatusSeeOther)
 }
 
 func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +187,11 @@ func (h *Handler) handleSkillDetailOrAction(w http.ResponseWriter, r *http.Reque
 	history, _ := h.store.ListSkillHistory(ctx, sk.ID)
 	relatedWiki, _ := h.store.GetRelatedWikiForSkill(ctx, sk.ID)
 
+	var csrfToken string
+	if c, err := r.Cookie(auth.CSRFCookieName); err == nil {
+		csrfToken = c.Value
+	}
+
 	h.render(w, "skill_detail", map[string]any{
 		"Title":       sk.Name,
 		"Skill":       sk,
@@ -161,6 +200,7 @@ func (h *Handler) handleSkillDetailOrAction(w http.ResponseWriter, r *http.Reque
 		"History":     history,
 		"RelatedWiki": relatedWiki,
 		"IsAdmin":     p != nil && p.Role.IsAdmin(),
+		"CSRFToken":   csrfToken,
 	})
 }
 
@@ -279,8 +319,10 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
     <a href="/ui/skills">Skills</a>
     <a href="/ui/wiki">Wiki</a>
     <a href="/ui/conflicts">Conflicts &amp; Lint</a>
+    <a href="/ui/logout" style="margin-left:auto;">Logout</a>
   </nav>
-  {{if eq .Page "dashboard"}}{{template "dashboard" .}}
+  {{if eq .Page "login"}}{{template "login" .}}
+  {{else if eq .Page "dashboard"}}{{template "dashboard" .}}
   {{else if eq .Page "skills"}}{{template "skills" .}}
   {{else if eq .Page "skill_detail"}}{{template "skill_detail" .}}
   {{else if eq .Page "wiki_list"}}{{template "wiki_list" .}}
@@ -289,6 +331,15 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
   {{end}}
 </body>
 </html>{{end}}`
+
+const loginHTML = `{{define "login"}}
+<h1>Login</h1>
+{{if .Error}}<p style="color:#dc2626;">{{.Error}}</p>{{end}}
+<form method="post" action="/ui/login">
+  <label>Bearer Token: <input type="password" name="token" required style="width:24rem;"></label>
+  <button type="submit">Sign In</button>
+</form>
+{{end}}`
 
 const dashboardHTML = `{{define "dashboard"}}
 <h1>skill-wiki-mcp Status</h1>
@@ -344,6 +395,7 @@ const skillDetailHTML = `{{define "skill_detail"}}
 </ul>
 {{if .IsAdmin}}
 <form method="post" action="/ui/skills/{{.Skill.ID}}/publish">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
   <select name="target_status">
     <option value="published">published</option>
     <option value="review">review</option>
