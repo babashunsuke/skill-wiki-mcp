@@ -20,7 +20,7 @@ import (
 	"github.com/syun/skill-wiki-mcp/internal/wiki"
 )
 
-const serverVersion = "0.4.0"
+const serverVersion = "0.5.0"
 
 // Server bundles the MCP server with backing store, storage, and config.
 type Server struct {
