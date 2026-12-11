@@ -1,5 +1,5 @@
 # Binaries & packages
-skill-wiki-mcp
+/skill-wiki-mcp
 *.exe
 dist/
 
