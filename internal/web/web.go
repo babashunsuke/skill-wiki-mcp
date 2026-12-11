@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/syun/skill-wiki-mcp/internal/auth"
+	"github.com/syun/skill-wiki-mcp/internal/search"
 	"github.com/syun/skill-wiki-mcp/internal/security"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 	"github.com/syun/skill-wiki-mcp/internal/store"
@@ -19,12 +20,13 @@ type Handler struct {
 	store     *store.Store
 	repo      *storage.Repo
 	sessions  *auth.SessionManager
+	embedder  search.EmbeddingProvider
 	startedAt time.Time
 	tmpl      *template.Template
 }
 
 // NewHandler constructs the Web UI handler with parsed HTML templates.
-func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManager, startedAt time.Time) *Handler {
+func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManager, embedder search.EmbeddingProvider, startedAt time.Time) *Handler {
 	tmpl := template.Must(template.New("layout").Parse(baseLayoutHTML))
 	template.Must(tmpl.New("login").Parse(loginHTML))
 	template.Must(tmpl.New("dashboard").Parse(dashboardHTML))
@@ -33,11 +35,13 @@ func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManag
 	template.Must(tmpl.New("wiki_list").Parse(wikiListHTML))
 	template.Must(tmpl.New("wiki_detail").Parse(wikiDetailHTML))
 	template.Must(tmpl.New("conflicts").Parse(conflictsHTML))
+	template.Must(tmpl.New("audit").Parse(auditHTML))
 
 	return &Handler{
 		store:     st,
 		repo:      repo,
 		sessions:  sessions,
+		embedder:  embedder,
 		startedAt: startedAt,
 		tmpl:      tmpl,
 	}
@@ -54,6 +58,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/ui/wiki", wrap(http.HandlerFunc(h.handleWikiList)))
 	mux.Handle("/ui/wiki/", wrap(http.HandlerFunc(h.handleWikiDetail)))
 	mux.Handle("/ui/conflicts", wrap(http.HandlerFunc(h.handleConflicts)))
+	mux.Handle("/ui/conflicts/", wrap(http.HandlerFunc(h.handleConflictAction)))
+	mux.Handle("/ui/audit", wrap(http.HandlerFunc(h.handleAudit)))
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -122,19 +128,50 @@ func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
+	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+	if mode == "" {
+		mode = "hybrid"
+	}
 
 	var skills []store.Skill
 	if q != "" {
-		hits, err := h.store.SearchSkills(ctx, store.SearchSkillsFilter{
-			Query:           q,
-			Project:         project,
-			Category:        category,
-			AllowedProjects: allowed,
-			Limit:           50,
-		})
-		if err == nil {
-			for _, hit := range hits {
-				skills = append(skills, hit.Skill)
+		seen := make(map[string]struct{})
+		if mode != "semantic" || h.embedder == nil {
+			hits, err := h.store.SearchSkills(ctx, store.SearchSkillsFilter{
+				Query:           q,
+				Project:         project,
+				Category:        category,
+				AllowedProjects: allowed,
+				Limit:           50,
+			})
+			if err == nil {
+				for _, hit := range hits {
+					skills = append(skills, hit.Skill)
+					seen[hit.Skill.ID] = struct{}{}
+				}
+			}
+		}
+		if (mode == "hybrid" || mode == "semantic") && h.embedder != nil {
+			if qVec, err := h.embedder.Embed(ctx, q); err == nil {
+				if semHits, err := h.store.SearchSemantic(ctx, "skill", h.embedder.Name(), qVec, 20); err == nil {
+					for _, sh := range semHits {
+						if _, ok := seen[sh.ID]; ok {
+							continue
+						}
+						sk, err := h.store.GetSkillByID(ctx, sh.ID)
+						if err != nil || (p != nil && !p.CanAccessProject(sk.Project)) {
+							continue
+						}
+						if project != "" && sk.Project != project {
+							continue
+						}
+						if category != "" && sk.Category != category {
+							continue
+						}
+						skills = append(skills, *sk)
+						seen[sk.ID] = struct{}{}
+					}
+				}
 			}
 		}
 	} else {
@@ -150,13 +187,15 @@ func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 	categories, _ := h.store.ListCategories(ctx, allowed)
 
 	h.render(w, "skills", map[string]any{
-		"Title":      "Skills",
-		"Skills":     skills,
-		"Query":      q,
-		"Project":    project,
-		"Category":   category,
-		"Projects":   projects,
-		"Categories": categories,
+		"Title":           "Skills",
+		"Skills":          skills,
+		"Query":           q,
+		"Project":         project,
+		"Category":        category,
+		"Mode":            mode,
+		"SemanticEnabled": h.embedder != nil,
+		"Projects":        projects,
+		"Categories":      categories,
 	})
 }
 
@@ -251,11 +290,46 @@ func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, sk
 func (h *Handler) handleWikiList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	results, _ := h.store.SearchWiki(ctx, store.SearchWikiFilter{Query: q, Limit: 100})
+	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+	if mode == "" {
+		mode = "hybrid"
+	}
+
+	var results []store.WikiSearchResult
+	seen := make(map[string]struct{})
+	if q == "" || mode != "semantic" || h.embedder == nil {
+		results, _ = h.store.SearchWiki(ctx, store.SearchWikiFilter{Query: q, Limit: 100})
+		for _, res := range results {
+			seen[res.Article.ID] = struct{}{}
+		}
+	}
+	if q != "" && (mode == "hybrid" || mode == "semantic") && h.embedder != nil {
+		if qVec, err := h.embedder.Embed(ctx, q); err == nil {
+			if semHits, err := h.store.SearchSemantic(ctx, "wiki", h.embedder.Name(), qVec, 20); err == nil {
+				for _, sh := range semHits {
+					if _, ok := seen[sh.ID]; ok {
+						continue
+					}
+					art, refs, _, err := h.store.GetWikiArticleByID(ctx, sh.ID)
+					if err != nil {
+						continue
+					}
+					srcIDs := make([]string, 0, len(refs))
+					for _, ref := range refs {
+						srcIDs = append(srcIDs, ref.SkillID)
+					}
+					results = append(results, store.WikiSearchResult{Article: *art, SourceSkillIDs: srcIDs})
+					seen[art.ID] = struct{}{}
+				}
+			}
+		}
+	}
 	h.render(w, "wiki_list", map[string]any{
-		"Title":   "Wiki",
-		"Results": results,
-		"Query":   q,
+		"Title":           "Wiki",
+		"Results":         results,
+		"Query":           q,
+		"Mode":            mode,
+		"SemanticEnabled": h.embedder != nil,
 	})
 }
 
@@ -279,10 +353,55 @@ func (h *Handler) handleWikiDetail(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleConflicts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	p, _ := auth.FromContext(ctx)
 	issues, _ := h.store.LintWiki(ctx, "all")
+	conflicts, _ := h.store.ListOpenConflicts(ctx)
+	var csrfToken string
+	if c, err := r.Cookie(auth.CSRFCookieName); err == nil {
+		csrfToken = c.Value
+	}
 	h.render(w, "conflicts", map[string]any{
-		"Title":  "Conflicts & Lint",
-		"Issues": issues,
+		"Title":     "Conflicts & Lint",
+		"Issues":    issues,
+		"Conflicts": conflicts,
+		"IsAdmin":   p != nil && p.Role.IsAdmin(),
+		"CSRFToken": csrfToken,
+	})
+}
+
+func (h *Handler) handleConflictAction(w http.ResponseWriter, r *http.Request) {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/ui/conflicts/")
+	if !strings.HasSuffix(trimmed, "/resolve") || r.Method != http.MethodPost {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	p, _ := auth.FromContext(ctx)
+	if p == nil || !p.Role.IsAdmin() {
+		http.Error(w, "admin role required", http.StatusForbidden)
+		return
+	}
+	conflictID := strings.TrimSuffix(trimmed, "/resolve")
+	resolution := r.FormValue("resolution")
+	if err := h.store.ResolveConflict(ctx, conflictID, resolution); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	_ = h.store.RecordAudit(ctx, p.TokenID, string(p.Role), "ui_conflict_resolve", "conflict", conflictID, "ok", map[string]string{"resolution": resolution})
+	http.Redirect(w, r, "/ui/conflicts", http.StatusSeeOther)
+}
+
+func (h *Handler) handleAudit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	p, _ := auth.FromContext(ctx)
+	if p == nil || !p.Role.IsAdmin() {
+		http.Error(w, "admin role required", http.StatusForbidden)
+		return
+	}
+	logs, _ := h.store.ListAuditLogs(ctx, 100)
+	h.render(w, "audit", map[string]any{
+		"Title": "Audit Logs",
+		"Logs":  logs,
 	})
 }
 
@@ -319,6 +438,7 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
     <a href="/ui/skills">Skills</a>
     <a href="/ui/wiki">Wiki</a>
     <a href="/ui/conflicts">Conflicts &amp; Lint</a>
+    <a href="/ui/audit">Audit</a>
     <a href="/ui/logout" style="margin-left:auto;">Logout</a>
   </nav>
   {{if eq .Page "login"}}{{template "login" .}}
@@ -328,6 +448,7 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
   {{else if eq .Page "wiki_list"}}{{template "wiki_list" .}}
   {{else if eq .Page "wiki_detail"}}{{template "wiki_detail" .}}
   {{else if eq .Page "conflicts"}}{{template "conflicts" .}}
+  {{else if eq .Page "audit"}}{{template "audit" .}}
   {{end}}
 </body>
 </html>{{end}}`
@@ -367,6 +488,13 @@ const skillsHTML = `{{define "skills"}}
   <input type="text" name="q" value="{{.Query}}" placeholder="Search skills...">
   <input type="text" name="project" value="{{.Project}}" placeholder="Project">
   <input type="text" name="category" value="{{.Category}}" placeholder="Category">
+  {{if .SemanticEnabled}}
+  <select name="mode">
+    <option value="hybrid" {{if eq .Mode "hybrid"}}selected{{end}}>hybrid</option>
+    <option value="keyword" {{if eq .Mode "keyword"}}selected{{end}}>keyword</option>
+    <option value="semantic" {{if eq .Mode "semantic"}}selected{{end}}>semantic</option>
+  </select>
+  {{end}}
   <button type="submit">Filter / Search</button>
 </form>
 <table>
@@ -425,6 +553,13 @@ const wikiListHTML = `{{define "wiki_list"}}
 <h1>Wiki Articles</h1>
 <form method="get" action="/ui/wiki">
   <input type="text" name="q" value="{{.Query}}" placeholder="Search Wiki...">
+  {{if .SemanticEnabled}}
+  <select name="mode">
+    <option value="hybrid" {{if eq .Mode "hybrid"}}selected{{end}}>hybrid</option>
+    <option value="keyword" {{if eq .Mode "keyword"}}selected{{end}}>keyword</option>
+    <option value="semantic" {{if eq .Mode "semantic"}}selected{{end}}>semantic</option>
+  </select>
+  {{end}}
   <button type="submit">Search</button>
 </form>
 <table>
@@ -454,7 +589,30 @@ const wikiDetailHTML = `{{define "wiki_detail"}}
 {{end}}`
 
 const conflictsHTML = `{{define "conflicts"}}
-<h1>Conflicts &amp; Lint Issues</h1>
+<h1>Open Conflicts</h1>
+<table>
+  <thead><tr><th>Wiki</th><th>Description</th><th>Skills</th><th>Created</th><th>Action</th></tr></thead>
+  <tbody>
+  {{range .Conflicts}}
+    <tr>
+      <td><a href="/ui/wiki/{{.WikiSlug}}">{{.WikiTitle}}</a></td>
+      <td>{{.Description}}</td>
+      <td>{{range .ConflictingSkillIDs}}<code>{{.}}</code> {{end}}</td>
+      <td>{{.CreatedAt}}</td>
+      <td>
+        {{if $.IsAdmin}}
+        <form method="post" action="/ui/conflicts/{{.ID}}/resolve" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <input type="hidden" name="resolution" value="resolved">
+          <button type="submit">Resolve</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+<h1>Lint Issues</h1>
 <table>
   <thead><tr><th>Type</th><th>Severity</th><th>Wiki Slug</th><th>Description</th><th>Suggestion</th></tr></thead>
   <tbody>
@@ -465,6 +623,26 @@ const conflictsHTML = `{{define "conflicts"}}
       <td>{{if .WikiSlug}}<a href="/ui/wiki/{{.WikiSlug}}">{{.WikiSlug}}</a>{{end}}</td>
       <td>{{.Description}}</td>
       <td>{{.Suggestion}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}`
+
+const auditHTML = `{{define "audit"}}
+<h1>Audit Logs</h1>
+<table>
+  <thead><tr><th>Time</th><th>Token</th><th>Role</th><th>Action</th><th>Target</th><th>Status</th><th>Detail</th></tr></thead>
+  <tbody>
+  {{range .Logs}}
+    <tr>
+      <td>{{.Timestamp}}</td>
+      <td><code>{{.TokenID}}</code></td>
+      <td>{{.Role}}</td>
+      <td>{{.Action}}</td>
+      <td>{{.TargetType}} <code>{{.TargetID}}</code></td>
+      <td><span class="badge">{{.Status}}</span></td>
+      <td><code>{{.DetailJSON}}</code></td>
     </tr>
   {{end}}
   </tbody>

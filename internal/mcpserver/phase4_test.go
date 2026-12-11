@@ -112,6 +112,26 @@ func TestPhase4WebUIAndSEP2640(t *testing.T) {
 		t.Fatalf("expected 403 when CSRF token is missing, got %d", noCSRFResp.StatusCode)
 	}
 
+	// /ui/audit is admin-only: admin gets 200, editor gets 403.
+	auditAdminResp, err := browser.Get(httpSrv.URL + "/ui/audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = auditAdminResp.Body.Close()
+	if auditAdminResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on /ui/audit for admin, got %d", auditAdminResp.StatusCode)
+	}
+	edReq, _ := http.NewRequest(http.MethodGet, httpSrv.URL+"/ui/audit", nil)
+	edReq.Header.Set("Authorization", "Bearer tok-editor")
+	edResp, err := client.Do(edReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = edResp.Body.Close()
+	if edResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on /ui/audit for editor, got %d", edResp.StatusCode)
+	}
+
 	// 4. SEP-2640 skills/list and skills/get over Streamable HTTP JSON-RPC.
 	initReqPayload := map[string]any{
 		"jsonrpc": "2.0",
