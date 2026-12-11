@@ -27,3 +27,11 @@ auth:
       token_hash: "REPLACE_WITH_SHA256_HEX"
       role: "readonly"
       projects: ["alpha", "beta"]
+
+# Optional OpenAI-compatible Embedding API (OpenAI, Ollama, vLLM, etc.) for hybrid/semantic search
+embedding:
+  enabled: false
+  endpoint: "http://127.0.0.1:11434/v1"
+  api_key_env: "OPENAI_API_KEY"
+  model: "nomic-embed-text"
+  timeout_seconds: 10

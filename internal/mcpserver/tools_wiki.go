@@ -21,6 +21,7 @@ type WikiSearchInput struct {
 	Query    string `json:"query,omitempty" jsonschema:"Keyword or natural-language search query"`
 	Category string `json:"category,omitempty" jsonschema:"Filter by Wiki category"`
 	Status   string `json:"status,omitempty" jsonschema:"Filter by status (active, conflict_review, archived)"`
+	Mode     string `json:"mode,omitempty" jsonschema:"Search mode: hybrid (default), keyword, or semantic"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum results to return (default 20)"`
 }
 
@@ -141,14 +142,66 @@ func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, i
 	if _, err := requireRead(ctx); err != nil {
 		return nil, WikiSearchOutput{}, err
 	}
-	results, err := s.store.SearchWiki(ctx, store.SearchWikiFilter{
-		Query:    in.Query,
-		Category: in.Category,
-		Status:   in.Status,
-		Limit:    in.Limit,
-	})
-	if err != nil {
-		return nil, WikiSearchOutput{}, err
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode == "" {
+		mode = "hybrid"
+	}
+
+	var results []store.WikiSearchResult
+	var err error
+	if mode != "semantic" || s.embedder == nil || strings.TrimSpace(in.Query) == "" {
+		results, err = s.store.SearchWiki(ctx, store.SearchWikiFilter{
+			Query:    in.Query,
+			Category: in.Category,
+			Status:   in.Status,
+			Limit:    in.Limit,
+		})
+		if err != nil {
+			return nil, WikiSearchOutput{}, err
+		}
+	}
+
+	if (mode == "hybrid" || mode == "semantic") && s.embedder != nil && strings.TrimSpace(in.Query) != "" {
+		if qVec, embErr := s.embedder.Embed(ctx, in.Query); embErr == nil {
+			limit := in.Limit
+			if limit <= 0 || limit > 100 {
+				limit = 20
+			}
+			semHits, semErr := s.store.SearchSemantic(ctx, "wiki", s.embedder.Name(), qVec, limit)
+			if semErr == nil {
+				seen := make(map[string]struct{}, len(results))
+				for _, r := range results {
+					seen[r.Article.ID] = struct{}{}
+				}
+				for _, sh := range semHits {
+					if _, ok := seen[sh.ID]; ok {
+						continue
+					}
+					art, refs, _, artErr := s.store.GetWikiArticleByID(ctx, sh.ID)
+					if artErr != nil {
+						continue
+					}
+					if in.Category != "" && art.Category != in.Category {
+						continue
+					}
+					if in.Status != "" && art.Status != in.Status {
+						continue
+					}
+					srcIDs := make([]string, 0, len(refs))
+					for _, ref := range refs {
+						srcIDs = append(srcIDs, ref.SkillID)
+					}
+					results = append(results, store.WikiSearchResult{
+						Article:        *art,
+						SourceSkillIDs: srcIDs,
+					})
+					seen[art.ID] = struct{}{}
+					if len(results) >= limit {
+						break
+					}
+				}
+			}
+		}
 	}
 	return nil, WikiSearchOutput{Results: results, Count: len(results)}, nil
 }
@@ -265,6 +318,7 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err := s.commitWikiFiles(ctx, *saved, in.Content, in.SourceRefs, rawPaths, fmt.Sprintf("wiki: create %s", saved.Slug)); err != nil {
 		return nil, WikiWriteOutput{}, err
 	}
+	s.indexEmbedding(ctx, "wiki", saved.ID, saved.Title+"\n"+saved.Summary+"\n"+in.Content)
 	_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "wiki_create", "wiki", saved.ID, "ok", map[string]string{"slug": saved.Slug})
 
 	return nil, WikiWriteOutput{WikiID: saved.ID, Slug: saved.Slug, Revision: saved.Revision}, nil
@@ -345,6 +399,7 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err := s.commitWikiFiles(ctx, *saved, in.Content, in.SourceRefs, rawPaths, fmt.Sprintf("wiki: update %s (rev %d)", saved.Slug, saved.Revision)); err != nil {
 		return nil, WikiWriteOutput{}, err
 	}
+	s.indexEmbedding(ctx, "wiki", saved.ID, saved.Title+"\n"+saved.Summary+"\n"+in.Content)
 	_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "wiki_update", "wiki", saved.ID, "ok", map[string]any{"slug": saved.Slug, "revision": saved.Revision})
 
 	return nil, WikiWriteOutput{WikiID: saved.ID, Slug: saved.Slug, Revision: saved.Revision}, nil

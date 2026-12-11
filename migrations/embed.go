@@ -7,3 +7,8 @@ import _ "embed"
 //
 //go:embed 001_init.sql
 var InitSQL string
+
+// EmbeddingsSQL contains migration 002 for optional semantic search embeddings.
+//
+//go:embed 002_embeddings.sql
+var EmbeddingsSQL string

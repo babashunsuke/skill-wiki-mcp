@@ -174,6 +174,7 @@ func (s *Server) handleSkillUpdate(ctx context.Context, _ *mcp.CallToolRequest, 
 		_ = s.repo.RemoveRawSkillDir(storageRelDir)
 		return nil, SkillUpdateOutput{}, err
 	}
+	s.indexEmbedding(ctx, "skill", sk.ID, sk.Name+"\n"+updated.Description+"\n"+skillMDContent)
 
 	_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "skill_update", "skill", sk.ID, "ok", map[string]any{
 		"version":  version,

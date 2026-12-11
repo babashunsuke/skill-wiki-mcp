@@ -52,7 +52,7 @@ func startTestServer(t *testing.T, dataDir string) (*httptest.Server, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Migrate(context.Background(), migrations.InitSQL); err != nil {
+	if err := st.Migrate(context.Background(), migrations.InitSQL, migrations.EmbeddingsSQL); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := storage.NewRepo(cfg.RepoDir(), true, cfg.Server.GitAuthorName, cfg.Server.GitAuthorEmail)

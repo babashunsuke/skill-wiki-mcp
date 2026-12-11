@@ -14,8 +14,19 @@ import (
 
 // Config holds the top-level configuration for skill-wiki-mcp.
 type Config struct {
-	Server ServerConfig `yaml:"server"`
-	Auth   AuthConfig   `yaml:"auth"`
+	Server    ServerConfig    `yaml:"server"`
+	Auth      AuthConfig      `yaml:"auth"`
+	Embedding EmbeddingConfig `yaml:"embedding"`
+}
+
+// EmbeddingConfig defines optional OpenAI-compatible Embedding API settings for semantic search.
+type EmbeddingConfig struct {
+	Enabled        bool   `yaml:"enabled"`
+	Endpoint       string `yaml:"endpoint"`
+	APIKey         string `yaml:"api_key,omitempty"`
+	APIKeyEnv      string `yaml:"api_key_env,omitempty"`
+	Model          string `yaml:"model"`
+	TimeoutSeconds int    `yaml:"timeout_seconds"`
 }
 
 // ServerConfig defines HTTP, storage, and limit settings.
@@ -60,6 +71,11 @@ func Default() *Config {
 		Auth: AuthConfig{
 			AllowAnonymousReadonly: false,
 		},
+		Embedding: EmbeddingConfig{
+			Enabled:        false,
+			Model:          "text-embedding-3-small",
+			TimeoutSeconds: 10,
+		},
 	}
 }
 
@@ -81,6 +97,12 @@ func Load(path string) (*Config, error) {
 	}
 	if envAddr := os.Getenv("SKILL_WIKI_LISTEN_ADDR"); envAddr != "" {
 		cfg.Server.ListenAddr = envAddr
+	}
+	if cfg.Embedding.APIKey == "" && cfg.Embedding.APIKeyEnv != "" {
+		cfg.Embedding.APIKey = os.Getenv(cfg.Embedding.APIKeyEnv)
+	}
+	if cfg.Embedding.TimeoutSeconds <= 0 {
+		cfg.Embedding.TimeoutSeconds = 10
 	}
 
 	if err := cfg.normalizeAndValidate(); err != nil {

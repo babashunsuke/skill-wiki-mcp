@@ -56,33 +56,39 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Migrate applies the embedded initial SQL migration if not yet applied.
-func (s *Store) Migrate(ctx context.Context, migrationSQL string) error {
+// Migrate applies all embedded SQL migrations idempotently.
+func (s *Store) Migrate(ctx context.Context, migrationSQLs ...string) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);`); err != nil {
 		return fmt.Errorf("ensure schema_migrations: %w", err)
 	}
 
-	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 1`).Scan(&count); err != nil {
-		return fmt.Errorf("check migration version: %w", err)
-	}
-	if count > 0 {
-		return nil
-	}
+	for idx, sqlText := range migrationSQLs {
+		ver := idx + 1
+		var count int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, ver).Scan(&count); err != nil {
+			return fmt.Errorf("check migration version %d: %w", ver, err)
+		}
+		if count > 0 {
+			continue
+		}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin migration tx: %w", err)
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin migration %d tx: %w", ver, err)
+		}
+		if _, err := tx.ExecContext(ctx, sqlText); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("execute migration %03d: %w", ver, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES (?)`, ver); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("record migration %03d: %w", ver, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit migration %d: %w", ver, err)
+		}
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx, migrationSQL); err != nil {
-		return fmt.Errorf("execute migration 001: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES (1)`); err != nil {
-		return fmt.Errorf("record migration 001: %w", err)
-	}
-	return tx.Commit()
+	return nil
 }
 
 // Skill represents the logical skill entity.

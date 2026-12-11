@@ -184,6 +184,13 @@ func (s *Server) handleIngestCommit(ctx context.Context, _ *mcp.CallToolRequest,
 		_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "ingest_commit", "ingest", in.IngestID, "error", map[string]string{"error": err.Error()})
 		return nil, IngestCommitOutput{}, err
 	}
+	for _, wid := range ids {
+		if art, _, _, artErr := s.store.GetWikiArticleByID(ctx, wid); artErr == nil {
+			if data, readErr := s.repo.ReadRepoFile(art.StoragePath); readErr == nil {
+				s.indexEmbedding(ctx, "wiki", art.ID, art.Title+"\n"+art.Summary+"\n"+string(data))
+			}
+		}
+	}
 	_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "ingest_commit", "ingest", in.IngestID, "ok", map[string]any{"wiki_ids": ids, "git_commit": commitHash})
 
 	return nil, IngestCommitOutput{

@@ -76,6 +76,7 @@ type SkillSearchInput struct {
 	Category     string   `json:"category,omitempty" jsonschema:"Filter by category"`
 	Tags         []string `json:"tags,omitempty" jsonschema:"Filter by required tags"`
 	RequiredTool string   `json:"required_tool,omitempty" jsonschema:"Filter by required tool name"`
+	Mode         string   `json:"mode,omitempty" jsonschema:"Search mode: hybrid (default), keyword, or semantic"`
 	Limit        int      `json:"limit,omitempty" jsonschema:"Maximum results to return (default 20)"`
 }
 
@@ -269,6 +270,7 @@ func (s *Server) handleSkillRegister(ctx context.Context, _ *mcp.CallToolRequest
 		_ = s.repo.RemoveRawSkillDir(storageRelDir)
 		return nil, SkillRegisterOutput{}, err
 	}
+	s.indexEmbedding(ctx, "skill", skillID, name+"\n"+in.Description+"\n"+skillMDContent)
 
 	_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "skill_register", "skill", skillID, "ok", map[string]any{
 		"project": project,
@@ -397,18 +399,73 @@ func (s *Server) handleSkillSearch(ctx context.Context, _ *mcp.CallToolRequest, 
 		return nil, SkillSearchOutput{}, errors.New("permission denied: project access restricted")
 	}
 
-	results, err := s.store.SearchSkills(ctx, store.SearchSkillsFilter{
-		Query:           in.Query,
-		Project:         in.Project,
-		Category:        in.Category,
-		Tags:            in.Tags,
-		RequiredTool:    in.RequiredTool,
-		AllowedProjects: principal.Projects,
-		Limit:           in.Limit,
-	})
-	if err != nil {
-		return nil, SkillSearchOutput{}, err
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode == "" {
+		mode = "hybrid"
 	}
+
+	var results []store.SkillSearchResult
+	if mode != "semantic" || s.embedder == nil || strings.TrimSpace(in.Query) == "" {
+		results, err = s.store.SearchSkills(ctx, store.SearchSkillsFilter{
+			Query:           in.Query,
+			Project:         in.Project,
+			Category:        in.Category,
+			Tags:            in.Tags,
+			RequiredTool:    in.RequiredTool,
+			AllowedProjects: principal.Projects,
+			Limit:           in.Limit,
+		})
+		if err != nil {
+			return nil, SkillSearchOutput{}, err
+		}
+	}
+
+	if (mode == "hybrid" || mode == "semantic") && s.embedder != nil && strings.TrimSpace(in.Query) != "" {
+		if qVec, embErr := s.embedder.Embed(ctx, in.Query); embErr == nil {
+			limit := in.Limit
+			if limit <= 0 || limit > 100 {
+				limit = 20
+			}
+			semHits, semErr := s.store.SearchSemantic(ctx, "skill", s.embedder.Name(), qVec, limit)
+			if semErr == nil {
+				seen := make(map[string]struct{}, len(results))
+				for _, r := range results {
+					seen[r.Skill.ID] = struct{}{}
+				}
+				for _, sh := range semHits {
+					if _, ok := seen[sh.ID]; ok {
+						continue
+					}
+					sk, skErr := s.store.GetSkillByID(ctx, sh.ID)
+					if skErr != nil || !principal.CanAccessProject(sk.Project) {
+						continue
+					}
+					if in.Project != "" && sk.Project != in.Project {
+						continue
+					}
+					if in.Category != "" && sk.Category != in.Category {
+						continue
+					}
+					ver, _, verErr := s.store.GetSkillVersion(ctx, sk.ID, sk.ActiveVersion)
+					if verErr != nil {
+						continue
+					}
+					relWiki, _ := s.store.GetRelatedWikiForSkill(ctx, sk.ID)
+					results = append(results, store.SkillSearchResult{
+						Skill:         *sk,
+						RequiredTools: ver.RequiredTools,
+						Tags:          ver.Tags,
+						RelatedWiki:   relWiki,
+					})
+					seen[sk.ID] = struct{}{}
+					if len(results) >= limit {
+						break
+					}
+				}
+			}
+		}
+	}
+
 	return nil, SkillSearchOutput{
 		Results: results,
 		Count:   len(results),

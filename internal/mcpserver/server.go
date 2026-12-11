@@ -4,6 +4,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/syun/skill-wiki-mcp/internal/auth"
 	"github.com/syun/skill-wiki-mcp/internal/config"
 	"github.com/syun/skill-wiki-mcp/internal/ingest"
+	"github.com/syun/skill-wiki-mcp/internal/search"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 	"github.com/syun/skill-wiki-mcp/internal/store"
 	"github.com/syun/skill-wiki-mcp/internal/web"
@@ -27,6 +29,7 @@ type Server struct {
 	store     *store.Store
 	repo      *storage.Repo
 	ingestMgr *ingest.Manager
+	embedder  search.EmbeddingProvider
 	startedAt time.Time
 }
 
@@ -40,11 +43,26 @@ func New(cfg *config.Config, st *store.Store, repo *storage.Repo) (*Server, erro
 		return nil, err
 	}
 
+	var embedder search.EmbeddingProvider
+	if cfg.Embedding.Enabled && cfg.Embedding.Endpoint != "" {
+		emb, err := search.NewOpenAIEmbedder(
+			cfg.Embedding.Endpoint,
+			cfg.Embedding.APIKey,
+			cfg.Embedding.Model,
+			time.Duration(cfg.Embedding.TimeoutSeconds)*time.Second,
+		)
+		if err != nil {
+			return nil, err
+		}
+		embedder = emb
+	}
+
 	s := &Server{
 		cfg:       cfg,
 		store:     st,
 		repo:      repo,
 		ingestMgr: ingestMgr,
+		embedder:  embedder,
 		startedAt: time.Now().UTC(),
 	}
 
@@ -97,6 +115,20 @@ func (s *Server) HTTPHandler(authenticator *auth.Authenticator) http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	return mux
+}
+
+func (s *Server) indexEmbedding(ctx context.Context, entityType, entityID, text string) {
+	if s.embedder == nil || text == "" {
+		return
+	}
+	vec, err := s.embedder.Embed(ctx, text)
+	if err != nil {
+		slog.Warn("embedding generation failed", "entity_type", entityType, "entity_id", entityID, "error", err)
+		return
+	}
+	if err := s.store.UpsertEmbedding(ctx, entityType, entityID, s.embedder.Name(), vec); err != nil {
+		slog.Warn("embedding persistence failed", "entity_type", entityType, "entity_id", entityID, "error", err)
+	}
 }
 
 func requirePrincipal(ctx context.Context) (*auth.Principal, error) {
