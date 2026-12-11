@@ -36,6 +36,8 @@ func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManag
 	template.Must(tmpl.New("wiki_detail").Parse(wikiDetailHTML))
 	template.Must(tmpl.New("conflicts").Parse(conflictsHTML))
 	template.Must(tmpl.New("audit").Parse(auditHTML))
+	template.Must(tmpl.New("maintenance").Parse(maintenanceHTML))
+	template.Must(tmpl.New("wiki_merge").Parse(wikiMergeHTML))
 
 	return &Handler{
 		store:     st,
@@ -60,6 +62,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/ui/conflicts", wrap(http.HandlerFunc(h.handleConflicts)))
 	mux.Handle("/ui/conflicts/", wrap(http.HandlerFunc(h.handleConflictAction)))
 	mux.Handle("/ui/audit", wrap(http.HandlerFunc(h.handleAudit)))
+	h.registerMaintenanceRoutes(mux, wrap)
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -439,6 +442,7 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
     <a href="/ui/wiki">Wiki</a>
     <a href="/ui/conflicts">Conflicts &amp; Lint</a>
     <a href="/ui/audit">Audit</a>
+    <a href="/ui/maintenance">Maintenance</a>
     <a href="/ui/logout" style="margin-left:auto;">Logout</a>
   </nav>
   {{if eq .Page "login"}}{{template "login" .}}
@@ -449,6 +453,8 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
   {{else if eq .Page "wiki_detail"}}{{template "wiki_detail" .}}
   {{else if eq .Page "conflicts"}}{{template "conflicts" .}}
   {{else if eq .Page "audit"}}{{template "audit" .}}
+  {{else if eq .Page "maintenance"}}{{template "maintenance" .}}
+  {{else if eq .Page "wiki_merge"}}{{template "wiki_merge" .}}
   {{end}}
 </body>
 </html>{{end}}`
