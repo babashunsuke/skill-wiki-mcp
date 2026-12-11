@@ -10,6 +10,12 @@ A Go MCP server for centrally managing Agent Skills across projects and AI agent
 - **Git-backed 3-layer storage** (`raw/skills/`, `wiki/`, `published/skills/`)
 - **Web Management UI** (`/ui`) built with Go `html/template` + HTMX
 
+## Architecture & Workflow
+
+![System Architecture](docs/diagrams/architecture.png)
+
+![LLM Wiki Workflow](docs/diagrams/workflow.png)
+
 ## Download
 
 Pre-built binaries for Linux (`amd64`) and Windows (`amd64`) are available on the [GitHub Releases](https://github.com/babashunsuke/skill-wiki-mcp/releases/latest) page:
