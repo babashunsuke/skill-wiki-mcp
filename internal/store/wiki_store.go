@@ -334,8 +334,8 @@ func (s *Store) SearchWiki(ctx context.Context, f SearchWikiFilter) ([]WikiSearc
 			SELECT w.id, w.slug, w.title, w.category, w.status, w.storage_path, w.summary, w.revision, w.created_at, w.updated_at
 			FROM wiki_articles w`
 		if q != "" {
-			likePat := "%" + q + "%"
-			conds = append(conds, "(w.title LIKE ? OR w.summary LIKE ? OR w.slug LIKE ? OR w.category LIKE ?)")
+			likePat := "%" + escapeLike(q) + "%"
+			conds = append(conds, "(w.title LIKE ? ESCAPE '\\' OR w.summary LIKE ? ESCAPE '\\' OR w.slug LIKE ? ESCAPE '\\' OR w.category LIKE ? ESCAPE '\\')")
 			args = append(args, likePat, likePat, likePat, likePat)
 		}
 	}

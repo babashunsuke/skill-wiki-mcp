@@ -10,16 +10,16 @@ import (
 )
 
 // PublishedSkillRelDir returns the relative directory path for a published skill.
-func PublishedSkillRelDir(skillSlug string) string {
-	return filepath.ToSlash(filepath.Join("published", "skills", skillSlug))
+func PublishedSkillRelDir(projectSlug, skillSlug string) string {
+	return filepath.ToSlash(filepath.Join("published", "skills", projectSlug, skillSlug))
 }
 
-// PublishSkill copies the approved skill version files into published/skills/<slug>/ and commits to Git.
-func (r *Repo) PublishSkill(ctx context.Context, rawRelDir, skillSlug, version string) (string, error) {
+// PublishSkill copies the approved skill version files into published/skills/<project>/<slug>/ and commits to Git.
+func (r *Repo) PublishSkill(ctx context.Context, rawRelDir, projectSlug, skillSlug, version string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	pubRelDir := PublishedSkillRelDir(skillSlug)
+	pubRelDir := PublishedSkillRelDir(projectSlug, skillSlug)
 	if err := security.EnsureNoSymlink(r.rootDir, pubRelDir); err != nil {
 		return "", err
 	}
@@ -61,12 +61,12 @@ func (r *Repo) PublishSkill(ctx context.Context, rawRelDir, skillSlug, version s
 	return pubRelDir, nil
 }
 
-// UnpublishSkill removes a skill from published/skills/<slug>/ and commits the removal to Git.
-func (r *Repo) UnpublishSkill(ctx context.Context, skillSlug, status string) error {
+// UnpublishSkill removes a skill from published/skills/<project>/<slug>/ and commits the removal to Git.
+func (r *Repo) UnpublishSkill(ctx context.Context, projectSlug, skillSlug, status string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	pubRelDir := PublishedSkillRelDir(skillSlug)
+	pubRelDir := PublishedSkillRelDir(projectSlug, skillSlug)
 	dstAbs := filepath.Join(r.rootDir, filepath.FromSlash(pubRelDir))
 	if _, err := os.Stat(dstAbs); os.IsNotExist(err) {
 		return nil

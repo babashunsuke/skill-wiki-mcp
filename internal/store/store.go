@@ -403,8 +403,8 @@ func (s *Store) SearchSkills(ctx context.Context, f SearchSkillsFilter) ([]Skill
 			JOIN skill_versions sv ON sv.skill_id = s.id AND sv.version = s.active_version
 		`
 		if q != "" {
-			likePat := "%" + q + "%"
-			conds = append(conds, "(s.name LIKE ? OR s.description LIKE ? OR s.category LIKE ? OR sv.tags_json LIKE ? OR sv.required_tools_json LIKE ? OR sv.skill_md_content LIKE ?)")
+			likePat := "%" + escapeLike(q) + "%"
+			conds = append(conds, "(s.name LIKE ? ESCAPE '\\' OR s.description LIKE ? ESCAPE '\\' OR s.category LIKE ? ESCAPE '\\' OR sv.tags_json LIKE ? ESCAPE '\\' OR sv.required_tools_json LIKE ? ESCAPE '\\' OR sv.skill_md_content LIKE ? ESCAPE '\\')")
 			args = append(args, likePat, likePat, likePat, likePat, likePat, likePat)
 		}
 	}
@@ -418,13 +418,13 @@ func (s *Store) SearchSkills(ctx context.Context, f SearchSkillsFilter) ([]Skill
 		args = append(args, f.Category)
 	}
 	if f.RequiredTool != "" {
-		conds = append(conds, "sv.required_tools_json LIKE ?")
-		args = append(args, "%\""+f.RequiredTool+"\"%")
+		conds = append(conds, "EXISTS (SELECT 1 FROM json_each(sv.required_tools_json) WHERE value = ?)")
+		args = append(args, f.RequiredTool)
 	}
 	for _, tag := range f.Tags {
 		if tag != "" {
-			conds = append(conds, "sv.tags_json LIKE ?")
-			args = append(args, "%\""+tag+"\"%")
+			conds = append(conds, "EXISTS (SELECT 1 FROM json_each(sv.tags_json) WHERE value = ?)")
+			args = append(args, tag)
 		}
 	}
 	if projCond, projArgs := projectACLClause("s.project", f.AllowedProjects); projCond != "" {
@@ -656,4 +656,9 @@ func nonNilSlice(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }

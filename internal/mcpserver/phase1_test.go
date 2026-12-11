@@ -64,7 +64,10 @@ func startTestServer(t *testing.T, dataDir string) (*httptest.Server, func()) {
 		t.Fatal(err)
 	}
 
-	srv := mcpserver.New(cfg, st, repo)
+	srv, err := mcpserver.New(cfg, st, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	httpSrv := httptest.NewServer(srv.HTTPHandler(authn))
 	cleanup := func() {
 		httpSrv.CloseClientConnections()

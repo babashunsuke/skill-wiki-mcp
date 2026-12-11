@@ -171,6 +171,7 @@ func (s *Server) handleSkillUpdate(ctx context.Context, _ *mcp.CallToolRequest, 
 		Files: fileRecords,
 	})
 	if err != nil {
+		_ = s.repo.RemoveRawSkillDir(storageRelDir)
 		return nil, SkillUpdateOutput{}, err
 	}
 
@@ -246,13 +247,14 @@ func (s *Server) handleSkillPublish(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 
 	var pubPath string
+	projectSlug := security.Slugify(sk.Project)
 	if in.TargetStatus == "published" {
-		pubPath, err = s.repo.PublishSkill(ctx, ver.StoragePath, sk.Slug, ver.Version)
+		pubPath, err = s.repo.PublishSkill(ctx, ver.StoragePath, projectSlug, sk.Slug, ver.Version)
 		if err != nil {
 			return nil, SkillPublishOutput{}, fmt.Errorf("publish skill files: %w", err)
 		}
 	} else if sk.PublishStatus == "published" {
-		if err := s.repo.UnpublishSkill(ctx, sk.Slug, in.TargetStatus); err != nil {
+		if err := s.repo.UnpublishSkill(ctx, projectSlug, sk.Slug, in.TargetStatus); err != nil {
 			return nil, SkillPublishOutput{}, fmt.Errorf("unpublish skill files: %w", err)
 		}
 	}

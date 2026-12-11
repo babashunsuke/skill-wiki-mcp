@@ -266,6 +266,7 @@ func (s *Server) handleSkillRegister(ctx context.Context, _ *mcp.CallToolRequest
 	}
 
 	if err := s.store.RegisterSkill(ctx, params); err != nil {
+		_ = s.repo.RemoveRawSkillDir(storageRelDir)
 		return nil, SkillRegisterOutput{}, err
 	}
 

@@ -31,9 +31,14 @@ type Server struct {
 }
 
 // New creates and configures the skill-wiki-mcp Server with all tools and resources.
-func New(cfg *config.Config, st *store.Store, repo *storage.Repo) *Server {
-	_ = wiki.EnsureInitialized(context.Background(), repo)
-	ingestMgr, _ := ingest.NewManager(cfg.Server.DataDir, st, repo)
+func New(cfg *config.Config, st *store.Store, repo *storage.Repo) (*Server, error) {
+	if err := wiki.EnsureInitialized(context.Background(), repo); err != nil {
+		return nil, err
+	}
+	ingestMgr, err := ingest.NewManager(cfg.Server.DataDir, st, repo)
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		cfg:       cfg,
@@ -61,7 +66,7 @@ func New(cfg *config.Config, st *store.Store, repo *storage.Repo) *Server {
 	s.registerAdminTools()
 	s.registerResources()
 
-	return s
+	return s, nil
 }
 
 // MCPServer returns the underlying go-sdk *mcp.Server.
@@ -96,13 +101,7 @@ func (s *Server) HTTPHandler(authenticator *auth.Authenticator) http.Handler {
 func requirePrincipal(ctx context.Context) (*auth.Principal, error) {
 	p, ok := auth.FromContext(ctx)
 	if !ok || p == nil {
-		// Fallback for in-memory/stdio tests where HTTP middleware is bypassed.
-		return &auth.Principal{
-			TokenID:  "local",
-			Name:     "local",
-			Role:     auth.RoleAdmin,
-			Projects: []string{"*"},
-		}, nil
+		return nil, errors.New("unauthenticated: missing principal in context")
 	}
 	return p, nil
 }

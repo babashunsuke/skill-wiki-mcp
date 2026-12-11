@@ -133,6 +133,17 @@ func (r *Repo) WriteRawSkill(ctx context.Context, relDir string, files []FilePay
 	return nil
 }
 
+// RemoveRawSkillDir removes a newly written raw skill directory (e.g., to roll back after a DB failure).
+func (r *Repo) RemoveRawSkillDir(relDir string) error {
+	cleanRel, err := security.ValidateRelativePath(relDir)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return os.RemoveAll(filepath.Join(r.rootDir, filepath.FromSlash(cleanRel)))
+}
+
 // ReadSkillFile safely reads a file from a skill version directory, preventing traversal and symlink escapes.
 func (r *Repo) ReadSkillFile(storageRelDir, fileRelPath string) ([]byte, error) {
 	cleanDir, err := security.ValidateRelativePath(storageRelDir)

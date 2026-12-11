@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/syun/skill-wiki-mcp/internal/auth"
+	"github.com/syun/skill-wiki-mcp/internal/security"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 	"github.com/syun/skill-wiki-mcp/internal/store"
 )
@@ -75,10 +76,6 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		"Drafts":     drafts,
 	})
 }
-
-func (h *httpResponseHelper) unused() {}
-
-type httpResponseHelper struct{}
 
 func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -191,13 +188,14 @@ func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, sk
 		http.Error(w, "version not found", http.StatusNotFound)
 		return
 	}
+	projectSlug := security.Slugify(sk.Project)
 	if targetStatus == "published" {
-		if _, err := h.repo.PublishSkill(ctx, ver.StoragePath, sk.Slug, ver.Version); err != nil {
+		if _, err := h.repo.PublishSkill(ctx, ver.StoragePath, projectSlug, sk.Slug, ver.Version); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	} else if sk.PublishStatus == "published" {
-		if err := h.repo.UnpublishSkill(ctx, sk.Slug, targetStatus); err != nil {
+		if err := h.repo.UnpublishSkill(ctx, projectSlug, sk.Slug, targetStatus); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
