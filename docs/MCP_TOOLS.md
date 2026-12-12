@@ -1,6 +1,6 @@
 # MCP_TOOLS
 
-全68ツール。**`tools/list` にはトークンの最大ロールで使えるツールだけが出ます。** reader は読み取り系の40ツールだけを見ます。各ツールは呼び出し時にも、対象の Workspace / Project に対する権限を検査します。
+全70ツール。**`tools/list` にはトークンの最大ロールで使えるツールだけが出ます。** reader は読み取り系の40ツールだけを見ます。各ツールは呼び出し時にも、対象の Workspace / Project に対する権限を検査します。
 
 ロール: `reader`(=`readonly`) < `contributor` < `editor` < `reviewer` < `publisher` < `admin`
 
@@ -118,6 +118,8 @@
 | `graph_query` | reader | トリプルパターン（BGP）。SPARQL ではない |
 | `graph_explain` | reader | 事実の来歴、推論結果なら規則と前提の導出木 |
 | `graph_export` | reader | Workspace のグラフを Turtle で出力（来歴は PROV-O） |
+| `graph_create_entity` | contributor | 事実なしでエンティティを登録（提案）。同名・同義語で互換クラスの既存エンティティがあればそれを返す |
+| `graph_update_entity` | editor | ラベル・日本語ラベル・説明・クラス・同義語を編集。ID は変わらず、旧ラベルは同義語に残る。既存の事実を壊すクラス変更は理由付きで拒否。システム由来のエンティティは同義語のみ。`if_updated_at` で楽観ロック |
 | `graph_propose_facts` | contributor | 事実を提案。エンティティを再利用、違反は理由付きで拒否、重複は既存を返す |
 | `graph_import` | contributor | Turtle を提案として取り込み |
 | `graph_review_facts` | reviewer | 事実・エンティティの承認・却下・撤回。推論を再計算。変更が及ぶすべてのプロジェクトで reviewer 権限が必要 |

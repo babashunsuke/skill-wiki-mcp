@@ -42,7 +42,7 @@
 |---|---|---|---|
 | G1 | ~~システムグラフの同期が最大 10 分遅れる~~ **解消済み**: 変更をトリガーで記録し、次の読み取りの前にその Workspace を作り直す（migration 005） | — | [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md) §1 |
 | G2 | ~~レビュー権限が Workspace 単位~~ **解消済み**: 変更が及ぶすべてのプロジェクトで reviewer 権限を確認（事実・エンティティ・統合・同義語、MCP と Web UI の両方） | — | [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md) §3 |
-| G3 | エンティティのラベル・説明・クラスを直接編集するツールがない（同義語の追加と統合のみ）。事実のないエンティティだけを登録する手段もない | 中 | [MCP_TOOLS.md](MCP_TOOLS.md) |
+| G3 | ~~エンティティを直接編集・単独で登録できない~~ **解消済み**: `graph_create_entity`、`graph_update_entity`、Web UI のエンティティページの編集フォーム | — | [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md) §2 |
 | G4 | 推論は対称・推移・逆プロパティのみ（OWL 2 RL 規則のサブセット）。クラス推論は行わない | 低 | [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) §7 |
 | G5 | `graph_query` は BGP のみ。SPARQL（OPTIONAL / UNION / FILTER / プロパティパス）とエンドポイントは未提供 | 低 | [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) §1 |
 | G6 | 検証は SHACL 風。SHACL の Shapes グラフは読まない | 低 | [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) §8 |
@@ -63,5 +63,5 @@
 
 1. **V1・V2**（実機接続）: 利用開始の前提になるため最優先
 2. **V3**（小規模 LLM の評価）と **T1・T2**
-3. **G3**（エンティティ編集）と **K1**（slug の Workspace 単位化）
+3. **K1**（slug の Workspace 単位化）
 4. その他の低優先度項目

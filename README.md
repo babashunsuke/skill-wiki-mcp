@@ -10,7 +10,7 @@ A Go MCP server for centrally managing Agent Skills across projects and AI agent
 - **MCP tool prerequisites** (`skill_resolve_for_tool`, `prerequisite_ack`), policy approval and priority, dependency resolution with cycle detection
 - **Experiences**: agents record what they learned; reviewers verify it
 - **Ontology & Knowledge Graph**: RDFS classes/properties with governed versioning, knowledge domains as SKOS, facts with provenance (PROV-O), a rule-based reasoner (a subset of OWL 2 RL), SHACL-like validation, Turtle import/export, and graph-aware context resolution
-- **68 MCP Tools** (shown per role) + MCP Resources + **Skills Extension SEP-2640** (`skills/list`, `skills/get`, `resources/directory/read`)
+- **70 MCP Tools** (shown per role) + MCP Resources + **Skills Extension SEP-2640** (`skills/list`, `skills/get`, `resources/directory/read`)
 - **Bootstrap Skills** embedded in the binary (`skill-wiki-mcp bootstrap-skills -dir .claude/skills`)
 - **SQLite WAL + FTS5 `trigram`** full-text search for Japanese & English (Pure Go `modernc.org/sqlite`, `CGO_ENABLED=0`)
 - **Transactional LLM Wiki Ingestion** (`ingest_begin`, `ingest_context`, `ingest_commit`, `ingest_abort`) with optimistic revision locking and conflict review queue

@@ -3,9 +3,12 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/syun/skill-wiki-mcp/internal/ontology"
 	"github.com/syun/skill-wiki-mcp/internal/rdf"
@@ -436,5 +439,90 @@ func TestReviewScopes(t *testing.T) {
 	}
 	if _, err := st.ReviewScopes(ctx, []string{"no-such-fact"}, nil, nil); err == nil {
 		t.Fatal("unknown fact should be not found")
+	}
+}
+
+func TestCreateAndUpdateEntity(t *testing.T) {
+	st, ctx := openGraphStore(t)
+	acl := aclFor("default")
+	str := func(s string) *string { return &s }
+
+	// Create without facts; a synonym with a compatible class reuses it.
+	c, err := st.CreateEntity(ctx, "default", store.EntityRef{Label: "GStreamer", Class: "swo:Framework", Aliases: []string{"gst"}}, "agent", acl)
+	if err != nil || !c.Created || c.Entity.Status != store.GraphProposed {
+		t.Fatalf("create: %+v %v", c, err)
+	}
+	id := c.Entity.ID
+	again, err := st.CreateEntity(ctx, "default", store.EntityRef{Label: "gst", Class: "swo:Software"}, "agent", acl)
+	if err != nil || again.Created || again.Entity.ID != id || len(again.Warnings) == 0 {
+		t.Fatalf("synonym should reuse the entity: %+v %v", again, err)
+	}
+	if _, err := st.CreateEntity(ctx, "default", store.EntityRef{Label: "X"}, "agent", acl); err == nil {
+		t.Fatal("class should be required")
+	}
+
+	// Rename: the ID is stable and the old label stays searchable.
+	u, err := st.UpdateEntity(ctx, id, store.EntityUpdate{Label: str("GStreamer 1.x"), LabelJA: str("ジーストリーマー"), Description: str("Multimedia framework")}, "editor", acl)
+	if err != nil || u.Entity.ID != id || u.Entity.Label != "GStreamer 1.x" {
+		t.Fatalf("rename: %+v %v", u, err)
+	}
+	if !slices.Contains(u.Entity.Aliases, "GStreamer") || !slices.Contains(u.Changed, "label") || !slices.Contains(u.Changed, "description") {
+		t.Fatalf("old label not kept or changes not reported: %+v", u)
+	}
+	if r, _ := st.CreateEntity(ctx, "default", store.EntityRef{Label: "GStreamer", Class: "swo:Framework"}, "agent", acl); r == nil || r.Entity.ID != id {
+		t.Fatalf("old label no longer resolves: %+v", r)
+	}
+
+	// Aliases: remove one; nothing-to-change is reported.
+	u, err = st.UpdateEntity(ctx, id, store.EntityUpdate{RemoveAliases: []string{"GST"}}, "editor", acl)
+	if err != nil || slices.Contains(u.Entity.Aliases, "gst") {
+		t.Fatalf("alias not removed: %+v %v", u, err)
+	}
+	if u, _ = st.UpdateEntity(ctx, id, store.EntityUpdate{Label: str("GStreamer 1.x")}, "editor", acl); len(u.Changed) != 0 {
+		t.Fatalf("unchanged label reported as a change: %+v", u)
+	}
+
+	// Class change: refused when an existing fact would break its range.
+	res, err := st.ProposeFacts(ctx, "default", []store.FactInput{{Subject: store.EntityRef{ID: "default:skill/s-build"}, Predicate: "swo:uses", Object: &store.EntityRef{ID: id}}}, "agent", acl)
+	if err != nil || res.Facts[0].Result != "created" {
+		t.Fatalf("propose: %+v %v", res, err)
+	}
+	_, err = st.UpdateEntity(ctx, id, store.EntityUpdate{Class: str("swo:Failure")}, "editor", acl)
+	var ec *store.ErrEntityChange
+	if !errors.As(err, &ec) || !strings.Contains(err.Error(), res.Facts[0].FactID) {
+		t.Fatalf("breaking class change should be refused with the fact: %v", err)
+	}
+	if u, err = st.UpdateEntity(ctx, id, store.EntityUpdate{Class: str("swo:Software")}, "editor", acl); err != nil || u.Entity.Class != "swo:Software" {
+		t.Fatalf("compatible class change: %+v %v", u, err)
+	}
+	if _, err = st.UpdateEntity(ctx, id, store.EntityUpdate{Class: str("swo:Nope")}, "editor", acl); !errors.As(err, &ec) {
+		t.Fatalf("unknown class should be refused: %v", err)
+	}
+
+	// Optimistic lock.
+	old := u.Entity.UpdatedAt.Add(-time.Second)
+	if _, err = st.UpdateEntity(ctx, id, store.EntityUpdate{Description: str("x"), IfUpdatedAt: &old}, "editor", acl); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale edit should conflict: %v", err)
+	}
+
+	// System entities: aliases only.
+	sys := "default:skill/s-build"
+	if _, err = st.UpdateEntity(ctx, sys, store.EntityUpdate{Label: str("Renamed")}, "editor", acl); !errors.As(err, &ec) {
+		t.Fatalf("system entity label edit should be refused: %v", err)
+	}
+	if u, err = st.UpdateEntity(ctx, sys, store.EntityUpdate{AddAliases: []string{"CI build"}}, "editor", acl); err != nil || !slices.Contains(u.Entity.Aliases, "CI build") {
+		t.Fatalf("system entity alias: %+v %v", u, err)
+	}
+	// Sync keeps the alias.
+	if _, err := st.SyncSystemGraph(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.GetEntity(ctx, sys, acl); e == nil || !slices.Contains(e.Aliases, "CI build") {
+		t.Fatalf("sync dropped the alias: %+v", e)
+	}
+
+	// Invisible entities are not found.
+	if _, err = st.UpdateEntity(ctx, "default:skill/s-base", store.EntityUpdate{AddAliases: []string{"x"}}, "editor", aclFor("default", "alpha")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("hidden entity should be not found: %v", err)
 	}
 }
