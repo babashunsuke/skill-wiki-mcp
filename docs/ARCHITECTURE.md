@@ -28,7 +28,7 @@ AI エージェント (Claude Code / Codex / Hermes / Pi / Kiro ...)
 | 層 | 保存先 | 変更方法 |
 |---|---|---|
 | Raw Sources（原典） | Git `raw/skills/{project}/{slug}/v{version}/`、`skill_versions`, `skill_files` | 変更不可。新バージョンを追加する |
-| LLM Wiki | Git `wiki/{category}/{slug}.md`、`wiki_articles`, `wiki_revisions` | `wiki_create/update` または ingest。すべて出典付き |
+| LLM Wiki | Git `wiki/{category}/{slug}.md`（default 以外は `workspaces/{workspace}/wiki/...`）、`wiki_articles`, `wiki_revisions` | `wiki_create/update` または ingest。すべて出典付き |
 | Published Skills | Git `published/skills/...`、`skills.published_version` | `skill_publish`（publisher）。Agent Skills 形式を検証 |
 | Policies / Prerequisites | `skill_type = policy / prerequisite` の Skill | `skill_review`（reviewer）で承認されたものだけが有効 |
 | Experiences | `experiences`, `experiences_fts` | `experience_register` は unverified。reviewer が検証 |

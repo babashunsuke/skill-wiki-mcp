@@ -211,8 +211,11 @@ func (s *Server) visibleSkill(ctx context.Context, p *auth.Principal, c auth.Cap
 	return sk, nil
 }
 
-// visibleWiki loads a wiki article (by slug or ID) the caller can read, then checks c.
-func (s *Server) visibleWiki(ctx context.Context, p *auth.Principal, c auth.Capability, slug, wikiID string) (*store.WikiArticle, []store.WikiSourceRef, []string, error) {
+// visibleWiki loads a wiki article (by ID, or by workspace and slug) the caller
+// can read, then checks c. Slugs are unique per workspace: without a workspace
+// the slug is looked up in the caller's readable workspaces and must match
+// exactly one article.
+func (s *Server) visibleWiki(ctx context.Context, p *auth.Principal, c auth.Capability, workspace, slug, wikiID string) (*store.WikiArticle, []store.WikiSourceRef, []string, error) {
 	var art *store.WikiArticle
 	var refs []store.WikiSourceRef
 	var related []string
@@ -221,7 +224,19 @@ func (s *Server) visibleWiki(ctx context.Context, p *auth.Principal, c auth.Capa
 	case wikiID != "":
 		art, refs, related, err = s.store.GetWikiArticleByID(ctx, wikiID)
 	case slug != "":
-		art, refs, related, err = s.store.GetWikiArticleBySlug(ctx, slug)
+		if workspace == "" {
+			wss, lerr := s.store.WikiSlugWorkspaces(ctx, slug, s.acl(ctx, p, auth.CapRead))
+			switch {
+			case lerr != nil:
+				return nil, nil, nil, lerr
+			case len(wss) == 0:
+				return nil, nil, nil, fmt.Errorf("wiki article: %w", errNotFound)
+			case len(wss) > 1:
+				return nil, nil, nil, fmt.Errorf("wiki slug %q exists in several workspaces (%s); pass workspace", slug, strings.Join(wss, ", "))
+			}
+			workspace = wss[0]
+		}
+		art, refs, related, err = s.store.GetWikiArticleBySlug(ctx, workspace, slug)
 	default:
 		return nil, nil, nil, errors.New("slug or wiki_id is required")
 	}

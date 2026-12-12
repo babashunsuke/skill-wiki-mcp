@@ -91,7 +91,7 @@ func (f *SkillFilter) conds(alias string) ([]string, []any) {
 		args = append(args, f.RelatedSkillID, f.RelatedSkillID)
 	}
 	if f.RelatedWikiSlug != "" {
-		conds = append(conds, "EXISTS (SELECT 1 FROM wiki_sources ws JOIN wiki_articles w ON w.id = ws.wiki_id WHERE ws.skill_id = "+col("id")+" AND w.slug = ?)")
+		conds = append(conds, "EXISTS (SELECT 1 FROM wiki_sources ws JOIN wiki_articles w ON w.id = ws.wiki_id WHERE ws.skill_id = "+col("id")+" AND w.slug = ? AND w.workspace = "+col("workspace")+")")
 		args = append(args, f.RelatedWikiSlug)
 	}
 	if c, a := f.ACL.clause(col("workspace"), col("project")); c != "" {

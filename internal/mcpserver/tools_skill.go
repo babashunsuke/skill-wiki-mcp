@@ -664,6 +664,7 @@ func (s *Server) visibleWikiRefs(ctx context.Context, p *auth.Principal, skillID
 	var out []store.RelatedWikiRef
 	for _, r := range refs {
 		if art, _, _, err := s.store.GetWikiArticleByID(ctx, r.WikiID); err == nil && s.allowed(ctx, p, auth.CapRead, art.Workspace, "") {
+			r.Workspace = art.Workspace
 			out = append(out, r)
 		}
 	}

@@ -41,8 +41,9 @@ type WikiSearchOutput struct {
 
 // WikiReadInput defines parameters for wiki_read.
 type WikiReadInput struct {
-	Slug   string `json:"slug,omitempty" jsonschema:"Article slug (or special files: SCHEMA.md, index.md, changelog.md)"`
-	WikiID string `json:"wiki_id,omitempty" jsonschema:"Wiki article ID"`
+	Slug      string `json:"slug,omitempty" jsonschema:"Article slug (or special files: SCHEMA.md, index.md, changelog.md)"`
+	Workspace string `json:"workspace,omitempty" jsonschema:"Workspace of the article (needed only when the slug exists in several workspaces you can read)"`
+	WikiID    string `json:"wiki_id,omitempty" jsonschema:"Wiki article ID"`
 }
 
 // WikiReadOutput returns Wiki article content, provenance, and links.
@@ -83,6 +84,7 @@ type WikiUpdateInput struct {
 	Domains          []string              `json:"domains,omitempty" jsonschema:"Replace knowledge domains (omit to keep)"`
 	Note             string                `json:"note,omitempty" jsonschema:"Short change note for the history"`
 	Slug             string                `json:"slug" jsonschema:"Target article slug"`
+	Workspace        string                `json:"workspace,omitempty" jsonschema:"Workspace of the article (needed only when the slug exists in several workspaces you can read)"`
 	ExpectedRevision int                   `json:"expected_revision" jsonschema:"Expected current revision for optimistic concurrency control"`
 	Title            string                `json:"title" jsonschema:"Updated title"`
 	Category         string                `json:"category,omitempty" jsonschema:"Updated category"`
@@ -96,9 +98,10 @@ type WikiUpdateInput struct {
 
 // WikiRelatedInput defines parameters for wiki_related.
 type WikiRelatedInput struct {
-	Slug    string `json:"slug,omitempty" jsonschema:"Starting Wiki article slug"`
-	SkillID string `json:"skill_id,omitempty" jsonschema:"Starting Skill ID"`
-	Depth   int    `json:"depth,omitempty" jsonschema:"Link traversal depth (1-3, default 1)"`
+	Slug      string `json:"slug,omitempty" jsonschema:"Starting Wiki article slug"`
+	Workspace string `json:"workspace,omitempty" jsonschema:"Workspace of the article (needed only when the slug exists in several workspaces you can read)"`
+	SkillID   string `json:"skill_id,omitempty" jsonschema:"Starting Skill ID"`
+	Depth     int    `json:"depth,omitempty" jsonschema:"Link traversal depth (1-3, default 1)"`
 }
 
 // WikiRelatedOutput returns connected Wiki articles and Skills.
@@ -120,7 +123,8 @@ type WikiLintOutput struct {
 
 // WikiHistoryInput defines parameters for wiki_history.
 type WikiHistoryInput struct {
-	Slug string `json:"slug" jsonschema:"Article slug"`
+	Slug      string `json:"slug" jsonschema:"Article slug"`
+	Workspace string `json:"workspace,omitempty" jsonschema:"Workspace of the article (needed only when the slug exists in several workspaces you can read)"`
 }
 
 // WikiHistoryOutput returns an article's revision history (newest first).
@@ -249,7 +253,7 @@ func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 	out := WikiSearchOutput{Results: nonNil(results), Count: len(results)}
 	if in.ExpandGraph && strings.TrimSpace(in.Query) != "" {
-		out.GraphRelated = s.graphRelatedRefs(ctx, principal, in.Workspace, in.Query, "wiki://article/")
+		out.GraphRelated = s.graphRelatedRefs(ctx, principal, in.Workspace, in.Query, "wiki://")
 	}
 	return nil, out, nil
 }
@@ -280,7 +284,7 @@ func (s *Server) handleWikiRead(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if slug != "" {
 		slug = security.Slugify(slug)
 	}
-	art, refs, related, err := s.visibleWiki(ctx, principal, auth.CapRead, slug, in.WikiID)
+	art, refs, related, err := s.visibleWiki(ctx, principal, auth.CapRead, in.Workspace, slug, in.WikiID)
 	if err != nil {
 		return nil, WikiReadOutput{}, err
 	}
@@ -368,7 +372,7 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 		Title:       in.Title,
 		Category:    cat,
 		Status:      "active",
-		StoragePath: storage.WikiArticleRelPath(cat, slug),
+		StoragePath: storage.WikiArticleRelPath(workspace, cat, slug),
 		Summary:     in.Summary,
 	}
 	saved, err := s.store.SaveWikiArticle(ctx, store.SaveWikiParams{
@@ -413,7 +417,7 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 
 	slug := security.Slugify(in.Slug)
-	existing, _, _, err := s.visibleWiki(ctx, principal, auth.CapEdit, slug, "")
+	existing, _, _, err := s.visibleWiki(ctx, principal, auth.CapEdit, in.Workspace, slug, "")
 	if err != nil {
 		return nil, WikiWriteOutput{}, err
 	}
@@ -470,7 +474,7 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 			Title:       in.Title,
 			Category:    cat,
 			Status:      status,
-			StoragePath: storage.WikiArticleRelPath(cat, slug),
+			StoragePath: storage.KeepWikiPath(existing.Workspace, existing.StoragePath, existing.Category, cat, slug),
 			Summary:     in.Summary,
 		},
 		Content:          in.Content,
@@ -506,24 +510,29 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 	var wikiOut []store.WikiArticle
 	var skillOut []store.Skill
 
+	// Queue entries are "<workspace>\x00<slug>": slugs are unique per
+	// workspace, and links never leave an article's workspace.
+	key := func(ws, slug string) string { return ws + "\x00" + slug }
 	var queue []string
 	if in.Slug != "" {
-		art, refs, relSlugs, err := s.visibleWiki(ctx, principal, auth.CapRead, security.Slugify(in.Slug), "")
+		art, refs, relSlugs, err := s.visibleWiki(ctx, principal, auth.CapRead, in.Workspace, security.Slugify(in.Slug), "")
 		if err != nil {
 			return nil, WikiRelatedOutput{}, err
 		}
-		seenWiki[art.Slug] = struct{}{}
+		seenWiki[key(art.Workspace, art.Slug)] = struct{}{}
 		for _, r := range refs {
 			seenSkill[r.SkillID] = struct{}{}
 		}
-		queue = append(queue, relSlugs...)
+		for _, rs := range relSlugs {
+			queue = append(queue, key(art.Workspace, rs))
+		}
 	} else if in.SkillID != "" {
 		if _, err := s.visibleSkill(ctx, principal, auth.CapRead, in.SkillID); err != nil {
 			return nil, WikiRelatedOutput{}, err
 		}
 		seenSkill[in.SkillID] = struct{}{}
 		for _, r := range s.visibleWikiRefs(ctx, principal, in.SkillID) {
-			queue = append(queue, r.Slug)
+			queue = append(queue, key(r.Workspace, r.Slug))
 		}
 	} else {
 		return nil, WikiRelatedOutput{}, errors.New("slug or skill_id is required")
@@ -536,12 +545,13 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 
 	for d := 0; d < depth && len(queue) > 0; d++ {
 		var nextQueue []string
-		for _, slug := range queue {
-			if _, ok := seenWiki[slug]; ok {
+		for _, k := range queue {
+			if _, ok := seenWiki[k]; ok {
 				continue
 			}
-			seenWiki[slug] = struct{}{}
-			art, refs, relSlugs, err := s.visibleWiki(ctx, principal, auth.CapRead, slug, "")
+			seenWiki[k] = struct{}{}
+			ws, slug, _ := strings.Cut(k, "\x00")
+			art, refs, relSlugs, err := s.visibleWiki(ctx, principal, auth.CapRead, ws, slug, "")
 			if err != nil {
 				continue
 			}
@@ -549,7 +559,9 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 			for _, r := range refs {
 				seenSkill[r.SkillID] = struct{}{}
 			}
-			nextQueue = append(nextQueue, relSlugs...)
+			for _, rs := range relSlugs {
+				nextQueue = append(nextQueue, key(art.Workspace, rs))
+			}
 		}
 		queue = nextQueue
 	}
@@ -624,7 +636,7 @@ func (s *Server) handleWikiHistory(ctx context.Context, _ *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, WikiHistoryOutput{}, err
 	}
-	art, _, _, err := s.visibleWiki(ctx, principal, auth.CapRead, security.Slugify(in.Slug), "")
+	art, _, _, err := s.visibleWiki(ctx, principal, auth.CapRead, in.Workspace, security.Slugify(in.Slug), "")
 	if err != nil {
 		return nil, WikiHistoryOutput{}, err
 	}

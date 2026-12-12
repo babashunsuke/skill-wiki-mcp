@@ -51,7 +51,7 @@ func refURI(e *store.GraphEntity) string {
 	case "skill":
 		return "skill-id:" + e.RefID
 	case "wiki":
-		return "wiki://article/" + e.RefID
+		return wikiURI(e.Workspace, e.RefID)
 	case "experience":
 		return "experience:" + e.RefID
 	case "project":

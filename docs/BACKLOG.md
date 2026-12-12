@@ -31,7 +31,7 @@
 
 | # | 内容 | 優先度 | 参照 |
 |---|---|---|---|
-| K1 | Wiki 記事の slug が全 Workspace で一意（別 Workspace で同じ slug を使えない）。解消にはテーブルの作り直しが必要 | 中 | [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) |
+| K1 | ~~Wiki 記事の slug が全 Workspace で一意~~ **解消済み**: Workspace ごとに一意（migration 006、ファイルの置き場所も Workspace ごと） | — | [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) |
 | K2 | サーバー側 LLM による自動 Wiki 化はない（抽出は接続した Agent が行う設計） | 低 | [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §7 |
 | K3 | ダウンマイグレーションがない（戻すときはバックアップから復元） | 低 | [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) |
 | K4 | Skills Extension の変更通知（`notifications/...`）は仕様に定義がないため未実装 | 低 | [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) |
@@ -63,5 +63,4 @@
 
 1. **V1・V2**（実機接続）: 利用開始の前提になるため最優先
 2. **V3**（小規模 LLM の評価）と **T1・T2**
-3. **K1**（slug の Workspace 単位化）
-4. その他の低優先度項目
+3. その他の低優先度項目

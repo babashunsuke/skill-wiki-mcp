@@ -700,7 +700,7 @@ func (s *Server) handleSkillRelated(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 	wikiRefs := s.visibleWikiRefs(ctx, p, sk.ID)
 	for _, w := range wikiRefs {
-		_, refs, _, err := s.visibleWiki(ctx, p, auth.CapRead, "", w.WikiID)
+		_, refs, _, err := s.visibleWiki(ctx, p, auth.CapRead, "", "", w.WikiID)
 		if err != nil {
 			continue
 		}

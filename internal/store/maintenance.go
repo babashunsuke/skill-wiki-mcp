@@ -50,7 +50,7 @@ func (s *Store) BackupToFile(ctx context.Context, destPath string) error {
 }
 
 // MergeWikiArticles merges sourceSlug into targetSlug, combining source_refs and archiving sourceSlug.
-func (s *Store) MergeWikiArticles(ctx context.Context, targetSlug, sourceSlug, mergedTitle, mergedSummary, mergedContent string) (*WikiArticle, []WikiSourceRef, error) {
+func (s *Store) MergeWikiArticles(ctx context.Context, workspace, targetSlug, sourceSlug, mergedTitle, mergedSummary, mergedContent string) (*WikiArticle, []WikiSourceRef, error) {
 	if targetSlug == "" || sourceSlug == "" || targetSlug == sourceSlug {
 		return nil, nil, errors.New("distinct target_slug and source_slug are required")
 	}
@@ -64,7 +64,7 @@ func (s *Store) MergeWikiArticles(ctx context.Context, targetSlug, sourceSlug, m
 	var targetID string
 	var targetRev int
 	var targetCat, targetPath, targetWS string
-	err = tx.QueryRowContext(ctx, `SELECT id, revision, category, storage_path, workspace FROM wiki_articles WHERE slug = ?`, targetSlug).
+	err = tx.QueryRowContext(ctx, `SELECT id, revision, category, storage_path, workspace FROM wiki_articles WHERE workspace = ? AND slug = ?`, workspace, targetSlug).
 		Scan(&targetID, &targetRev, &targetCat, &targetPath, &targetWS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, fmt.Errorf("target wiki %q: %w", targetSlug, ErrNotFound)
@@ -74,7 +74,7 @@ func (s *Store) MergeWikiArticles(ctx context.Context, targetSlug, sourceSlug, m
 	}
 
 	var sourceID, sourceWS string
-	err = tx.QueryRowContext(ctx, `SELECT id, workspace FROM wiki_articles WHERE slug = ?`, sourceSlug).Scan(&sourceID, &sourceWS)
+	err = tx.QueryRowContext(ctx, `SELECT id, workspace FROM wiki_articles WHERE workspace = ? AND slug = ?`, workspace, sourceSlug).Scan(&sourceID, &sourceWS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, fmt.Errorf("source wiki %q: %w", sourceSlug, ErrNotFound)
 	}

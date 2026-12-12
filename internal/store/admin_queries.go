@@ -50,6 +50,7 @@ type WikiConflictView struct {
 	ID                  string    `json:"id"`
 	WikiID              string    `json:"wiki_id"`
 	WikiSlug            string    `json:"wiki_slug"`
+	Workspace           string    `json:"workspace"`
 	WikiTitle           string    `json:"wiki_title"`
 	Description         string    `json:"description"`
 	ConflictingSkillIDs []string  `json:"conflicting_skill_ids"`
@@ -60,7 +61,7 @@ type WikiConflictView struct {
 // ListOpenConflicts returns all unresolved conflicts joined with their Wiki article metadata.
 func (s *Store) ListOpenConflicts(ctx context.Context) ([]WikiConflictView, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT wc.id, wc.wiki_id, w.slug, w.title, wc.description, wc.conflicting_skill_ids_json, wc.status, wc.created_at
+		SELECT wc.id, wc.wiki_id, w.slug, w.workspace, w.title, wc.description, wc.conflicting_skill_ids_json, wc.status, wc.created_at
 		FROM wiki_conflicts wc
 		JOIN wiki_articles w ON w.id = wc.wiki_id
 		WHERE wc.status = 'open'
@@ -74,7 +75,7 @@ func (s *Store) ListOpenConflicts(ctx context.Context) ([]WikiConflictView, erro
 	for rows.Next() {
 		var v WikiConflictView
 		var idsJSON string
-		if err := rows.Scan(&v.ID, &v.WikiID, &v.WikiSlug, &v.WikiTitle, &v.Description, &idsJSON, &v.Status, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.WikiID, &v.WikiSlug, &v.Workspace, &v.WikiTitle, &v.Description, &idsJSON, &v.Status, &v.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(idsJSON), &v.ConflictingSkillIDs)

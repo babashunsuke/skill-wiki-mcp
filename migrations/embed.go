@@ -31,7 +31,13 @@ var OntologySQL string
 //go:embed 005_graph_sync.sql
 var GraphSyncSQL string
 
+// WikiSlugSQL contains migration 006: wiki slugs unique per workspace
+// (table rebuild, run with foreign keys off).
+//
+//go:embed 006_wiki_slug_workspace.sql
+var WikiSlugSQL string
+
 // All returns every migration in order. Pass it to store.Migrate.
 func All() []string {
-	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL, OntologySQL, GraphSyncSQL}
+	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL, OntologySQL, GraphSyncSQL, WikiSlugSQL}
 }

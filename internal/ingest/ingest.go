@@ -181,12 +181,14 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 			catSlug = "general"
 		}
 		wikiID := uuid.NewString()
+		path := storage.WikiArticleRelPath(sess.Workspace, catSlug, op.Slug)
 		if op.IsUpdate {
-			existing, _, _, err := m.store.GetWikiArticleBySlug(ctx, op.Slug)
-			if err != nil || existing.Workspace != sess.Workspace {
+			existing, _, _, err := m.store.GetWikiArticleBySlug(ctx, sess.Workspace, op.Slug)
+			if err != nil {
 				return nil, "", fmt.Errorf("lookup wiki %q for update: %w", op.Slug, store.ErrNotFound)
 			}
 			wikiID = existing.ID
+			path = storage.KeepWikiPath(sess.Workspace, existing.StoragePath, existing.Category, catSlug, op.Slug)
 		}
 		slugToWikiID[op.Slug] = wikiID
 
@@ -213,7 +215,7 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 				Title:       op.Title,
 				Category:    catSlug,
 				Status:      status,
-				StoragePath: storage.WikiArticleRelPath(catSlug, op.Slug),
+				StoragePath: path,
 				Summary:     op.Summary,
 			},
 			Content:          op.Content,
@@ -232,8 +234,8 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 	for _, c := range conflicts {
 		wID, ok := slugToWikiID[c.WikiSlug]
 		if !ok {
-			existing, _, _, err := m.store.GetWikiArticleBySlug(ctx, c.WikiSlug)
-			if err != nil || existing.Workspace != sess.Workspace {
+			existing, _, _, err := m.store.GetWikiArticleBySlug(ctx, sess.Workspace, c.WikiSlug)
+			if err != nil {
 				return nil, "", fmt.Errorf("conflict references unknown wiki slug %q", c.WikiSlug)
 			}
 			wID = existing.ID
