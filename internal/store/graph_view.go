@@ -41,6 +41,7 @@ func (g *GraphView) In(id string) []*GraphFact { return g.in[id] }
 
 // LoadGraph loads the graph visible through acl, optionally limited to one workspace.
 func (s *Store) LoadGraph(ctx context.Context, acl *ACL, workspace string, opt GraphLoadOptions) (*GraphView, error) {
+	s.refreshForRead(ctx, workspace)
 	cond, args := acl.clause("workspace", "")
 	if cond == "" {
 		cond = "1=1"

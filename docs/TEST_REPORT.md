@@ -84,6 +84,14 @@
 | Hermes、Pi、Kiro | **未検証** | 実機がないため未実施 |
 | 小規模ローカル LLM でのグラフ系ツールの使いこなし | **未検証** | 未実施 |
 
+### 追加修正（グラフの反映遅れ・レビュー権限）
+
+| 要件 | 結果 | テスト |
+|---|---|---|
+| 書き込みが次の読み取りでグラフに出る | 成功 | `TestGraphFreshnessAndReviewScopes/writes_are_in_the_graph_at_the_next_read`（`skill_register` / `skill_classify` 直後に `graph_sync` なしで反映）、`TestSystemGraphRefreshOnRead`（Workspace ごとの印、同期で消える、関係・削除（カスケード含む）・別 Workspace の Wiki） |
+| プロジェクト限定 reviewer の範囲 | 成功 | `TestGraphFreshnessAndReviewScopes`（他プロジェクトにかかわる事実・エンティティの却下・同義語提案は拒否、範囲内は成功、拒否理由にプロジェクト名を出さない）、`TestReviewScopes` |
+| Turtle 再取り込みで具象化した文の来歴を事実にしない | 成功 | `TestMergeAndTurtleRoundTrip`（システムの事実を含む出力を取り込み、`prov:wasDerivedFrom` 付きの `rdf:Statement` が事実にならない） |
+
 ## 手動確認
 
 - 実バイナリを空のデータディレクトリで起動し、起動時の同期で Bootstrap Skills がグラフに入ること（`graph_search`）、初期オントロジー（クラス 22、プロパティ 18、版 0）が返ることを確認しました。

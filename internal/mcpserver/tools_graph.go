@@ -635,6 +635,20 @@ func (s *Server) handleGraphReviewFacts(ctx context.Context, _ *mcp.CallToolRequ
 			return nil, GraphReviewFactsOutput{}, fmt.Errorf("fact %s was proposed by you; ask another reviewer", id)
 		}
 	}
+	for _, id := range in.EntityIDs {
+		e, err := s.store.GetEntity(ctx, id, readACL)
+		if err != nil || e.ID != id {
+			return nil, GraphReviewFactsOutput{}, fmt.Errorf("entity %s: %w", id, errNotFound)
+		}
+		if in.Decision == "retract" {
+			return nil, GraphReviewFactsOutput{}, errors.New("entities can be approved or rejected; merge or deprecate them through ontology_propose")
+		}
+	}
+	// Every project the review touches needs the reviewer capability, not just
+	// the workspace (see store.ReviewScopes).
+	if err := s.requireReviewScopes(ctx, p, in.FactIDs, in.EntityIDs, nil); err != nil {
+		return nil, GraphReviewFactsOutput{}, err
+	}
 	out := GraphReviewFactsOutput{}
 	if len(in.FactIDs) > 0 {
 		ws, n, err := s.store.ReviewFacts(ctx, in.FactIDs, in.Decision, in.Verification, p.Name)
@@ -648,12 +662,6 @@ func (s *Server) handleGraphReviewFacts(ctx context.Context, _ *mcp.CallToolRequ
 		if err != nil || e.ID != id {
 			return nil, GraphReviewFactsOutput{}, fmt.Errorf("entity %s: %w", id, errNotFound)
 		}
-		if !s.allowed(ctx, p, auth.CapReview, e.Workspace, e.Project) {
-			return nil, GraphReviewFactsOutput{}, permissionDenied(auth.CapReview)
-		}
-		if in.Decision == "retract" {
-			return nil, GraphReviewFactsOutput{}, errors.New("entities can be approved or rejected; merge or deprecate them through ontology_propose")
-		}
 		if err := s.store.ReviewEntity(ctx, id, in.Decision == "approve", p.Name); err != nil {
 			return nil, GraphReviewFactsOutput{}, err
 		}
@@ -662,6 +670,25 @@ func (s *Server) handleGraphReviewFacts(ctx context.Context, _ *mcp.CallToolRequ
 	}
 	_ = s.store.RecordAudit(ctx, p.TokenID, string(p.Role), "graph_review_facts", "workspace", out.Workspace, "ok", in)
 	return nil, out, nil
+}
+
+// requireReviewScopes checks the reviewer capability on every workspace and
+// project a graph review or instance proposal touches.
+func (s *Server) requireReviewScopes(ctx context.Context, p *auth.Principal, factIDs, entityIDs []string, prop *store.OntoProposal) error {
+	scopes, err := s.store.ReviewScopes(ctx, factIDs, entityIDs, prop)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errNotFound
+		}
+		return err
+	}
+	for _, sc := range scopes {
+		if !s.allowed(ctx, p, auth.CapReview, sc.Workspace, sc.Project) {
+			// Do not name the scope: it may be a project the caller cannot see.
+			return fmt.Errorf("%w (the review touches entities outside your reviewer scope)", permissionDenied(auth.CapReview))
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleGraphSync(ctx context.Context, _ *mcp.CallToolRequest, in GraphSyncInput) (*mcp.CallToolResult, GraphSyncOutput, error) {

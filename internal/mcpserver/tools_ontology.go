@@ -457,6 +457,8 @@ func (s *Server) handleOntologyReview(ctx context.Context, _ *mcp.CallToolReques
 		}
 	} else if !s.allowed(ctx, p, auth.CapReview, prop.Workspace, "") {
 		return nil, OntologyReviewOutput{}, permissionDenied(auth.CapReview)
+	} else if err := s.requireReviewScopes(ctx, p, nil, nil, prop); err != nil {
+		return nil, OntologyReviewOutput{}, err
 	}
 	if prop.ProposerToken == p.TokenID && !p.Can(auth.CapAdmin, "*", "") {
 		return nil, OntologyReviewOutput{}, errors.New("you cannot review your own proposal; ask another reviewer")

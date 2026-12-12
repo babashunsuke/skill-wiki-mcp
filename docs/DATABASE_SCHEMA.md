@@ -86,6 +86,15 @@ SQLite（modernc、CGO なし、WAL）を使います。マイグレーション
 
 初期データとして、クラス 22 件（PROV-O の4クラスを含む）とプロパティ 18 件を投入します。
 
+## 005_graph_sync（追加分）
+
+| テーブル / トリガー | 内容 |
+|---|---|
+| `graph_sync_dirty(workspace, gen)` | システムグラフの作り直しが必要な Workspace。`gen` は変更の回数 |
+| `trg_graph_dirty_<table>_<insert/update/delete>` | projects、skills、skill_relations、tool_bindings、wiki_articles、wiki_sources、wiki_links、experiences の変更で、その Workspace に印を付ける（24 個） |
+
+グラフを読む前に、印のある Workspace だけを作り直します。同期の開始時に読んだ `gen` と一致する場合だけ印を消すので、同期中の変更は取りこぼしません。
+
 ## 移行と互換
 
 - 起動時に未適用のマイグレーションを順番に適用します。それぞれ1トランザクションです。

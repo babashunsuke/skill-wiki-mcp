@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +51,8 @@ func isPattern(s string) bool { return s == "" || s == "*" || strings.HasSuffix(
 // facts are derived data: they are rebuilt here and never edited by agents.
 // Visibility follows the source records (project-scoped skills stay project-scoped).
 func (s *Store) SyncSystemGraph(ctx context.Context, workspace string) ([]SyncResult, error) {
+	s.graphSyncMu.Lock()
+	defer s.graphSyncMu.Unlock()
 	var workspaces []string
 	if workspace != "" {
 		workspaces = []string{workspace}
@@ -66,8 +71,19 @@ func (s *Store) SyncSystemGraph(ctx context.Context, workspace string) ([]SyncRe
 		}
 		rows.Close()
 	}
+	return s.syncWorkspacesLocked(ctx, workspaces)
+}
+
+// syncWorkspacesLocked rebuilds the system graph of each workspace and clears
+// its change mark (migration 005) unless a change arrived during the sync.
+// The caller holds graphSyncMu.
+func (s *Store) syncWorkspacesLocked(ctx context.Context, workspaces []string) ([]SyncResult, error) {
 	var out []SyncResult
 	for _, ws := range workspaces {
+		var gen int64
+		if err := s.db.QueryRowContext(ctx, `SELECT gen FROM graph_sync_dirty WHERE workspace = ?`, ws).Scan(&gen); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
 		r, err := s.syncWorkspace(ctx, ws)
 		if err != nil {
 			return out, err
@@ -78,8 +94,59 @@ func (s *Store) SyncSystemGraph(ctx context.Context, workspace string) ([]SyncRe
 		}
 		r.InferredFacts = n
 		out = append(out, *r)
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM graph_sync_dirty WHERE workspace = ? AND gen = ?`, ws, gen); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
+}
+
+// refreshForRead refreshes changed workspaces before a graph read. A failed
+// refresh does not fail the read: the previous graph is served, the failure is
+// logged, and the change mark stays so the next read retries.
+func (s *Store) refreshForRead(ctx context.Context, workspace string) {
+	if err := s.RefreshSystemGraph(ctx, workspace); err != nil && ctx.Err() == nil {
+		slog.Warn("refresh system graph; serving the previous graph", "workspace", workspace, "error", err)
+	}
+}
+
+// RefreshSystemGraph rebuilds the system graph of workspaces whose source
+// records changed since their last sync ("" = any workspace). Graph reads call
+// it first, so a skill, wiki article, or experience written a moment ago is
+// already in the graph. It is a single indexed lookup when nothing changed.
+func (s *Store) RefreshSystemGraph(ctx context.Context, workspace string) error {
+	dirty := func() ([]string, error) {
+		q, args := `SELECT workspace FROM graph_sync_dirty ORDER BY workspace`, []any{}
+		if workspace != "" {
+			q, args = `SELECT workspace FROM graph_sync_dirty WHERE workspace = ?`, []any{workspace}
+		}
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var w string
+			if err := rows.Scan(&w); err != nil {
+				return nil, err
+			}
+			out = append(out, w)
+		}
+		return out, rows.Err()
+	}
+	wss, err := dirty()
+	if err != nil || len(wss) == 0 {
+		return err
+	}
+	s.graphSyncMu.Lock()
+	defer s.graphSyncMu.Unlock()
+	// Another caller may have synced while this one waited for the lock.
+	if wss, err = dirty(); err != nil || len(wss) == 0 {
+		return err
+	}
+	_, err = s.syncWorkspacesLocked(ctx, wss)
+	return err
 }
 
 type sysFact struct {

@@ -7,6 +7,7 @@ package web
 // principal, so hidden workspaces/projects never show up, even as counts.
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -145,8 +146,8 @@ func (h *Handler) handleOntologyReview(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "permission denied: schema changes need a reviewer grant on all workspaces", http.StatusForbidden)
 			return
 		}
-	} else if !access.Allowed(ctx, h.store, p, auth.CapReview, prop.Workspace, "") {
-		http.Error(w, "permission denied: reviewer role required", http.StatusForbidden)
+	} else if !access.Allowed(ctx, h.store, p, auth.CapReview, prop.Workspace, "") || !h.canReviewScopes(ctx, p, nil, nil, prop) {
+		http.Error(w, "permission denied: reviewer role required on every entity of the proposal", http.StatusForbidden)
 		return
 	}
 	if prop.ProposerToken == p.TokenID && !p.Can(auth.CapAdmin, "*", "") {
@@ -396,6 +397,21 @@ func (h *Handler) handleGraphFact(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "graph_fact", map[string]any{"Title": "Fact " + f.ID, "Fact": f, "Rows": rows})
 }
 
+// canReviewScopes reports whether p is a reviewer on every workspace and
+// project the review touches (see store.ReviewScopes).
+func (h *Handler) canReviewScopes(ctx context.Context, p *auth.Principal, factIDs, entityIDs []string, prop *store.OntoProposal) bool {
+	scopes, err := h.store.ReviewScopes(ctx, factIDs, entityIDs, prop)
+	if err != nil {
+		return false
+	}
+	for _, sc := range scopes {
+		if !access.Allowed(ctx, h.store, p, auth.CapReview, sc.Workspace, sc.Project) {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) handleGraphReview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, _ := auth.FromContext(ctx)
@@ -412,6 +428,10 @@ func (h *Handler) handleGraphReview(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "permission denied: reviewer role required", http.StatusForbidden)
 				return
 			}
+			if !h.canReviewScopes(ctx, p, []string{id}, nil, nil) {
+				http.Error(w, "permission denied: the review touches entities outside your reviewer scope", http.StatusForbidden)
+				return
+			}
 			if decision == "approve" && f.CreatedBy == p.Name && !p.Can(auth.CapAdmin, "*", "") {
 				http.Error(w, "permission denied: another reviewer must approve your own fact", http.StatusForbidden)
 				return
@@ -426,8 +446,8 @@ func (h *Handler) handleGraphReview(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "entity not found", http.StatusNotFound)
 				return
 			}
-			if !access.Allowed(ctx, h.store, p, auth.CapReview, e.Workspace, e.Project) {
-				http.Error(w, "permission denied: reviewer role required", http.StatusForbidden)
+			if !h.canReviewScopes(ctx, p, nil, []string{id}, nil) {
+				http.Error(w, "permission denied: the review touches entities outside your reviewer scope", http.StatusForbidden)
 				return
 			}
 			if err := h.store.ReviewEntity(ctx, id, decision == "approve", p.Name); err != nil {

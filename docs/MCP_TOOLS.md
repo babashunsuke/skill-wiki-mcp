@@ -120,8 +120,8 @@
 | `graph_export` | reader | Workspace のグラフを Turtle で出力（来歴は PROV-O） |
 | `graph_propose_facts` | contributor | 事実を提案。エンティティを再利用、違反は理由付きで拒否、重複は既存を返す |
 | `graph_import` | contributor | Turtle を提案として取り込み |
-| `graph_review_facts` | reviewer | 事実・エンティティの承認・却下・撤回。推論を再計算 |
-| `graph_sync` | editor | 既存データからシステムグラフを再構築 |
+| `graph_review_facts` | reviewer | 事実・エンティティの承認・却下・撤回。推論を再計算。変更が及ぶすべてのプロジェクトで reviewer 権限が必要 |
+| `graph_sync` | editor | 既存データからシステムグラフを再構築（通常は不要。変更は次の読み取りで自動的に反映される） |
 
 既存ツールの拡張（すべて省略可能な入力の追加）:
 - `context_resolve`: `graph`（既定 true）、`graph_depth`。出力に `graph`（一致エンティティ、関連と経路・理由・出典、互換性）

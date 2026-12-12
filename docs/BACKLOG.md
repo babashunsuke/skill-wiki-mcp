@@ -40,8 +40,8 @@
 
 | # | 内容 | 優先度 | 参照 |
 |---|---|---|---|
-| G1 | システムグラフの同期は起動時・10 分ごと・`graph_sync`・オントロジー公開時のみ。Skill / Wiki / 経験を更新した直後は最大 10 分古い。更新系ツールの成功後に該当 Workspace を同期すると解消できる | 中 | [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md) §1 |
-| G2 | `graph_review_facts` の権限は Workspace 単位で確認している。プロジェクト限定の reviewer でも、見える範囲の事実なら Workspace 全体の事実をレビューできる。事実の主語・目的語のプロジェクトまで確認するとより厳密 | 中 | `internal/mcpserver/tools_graph.go` |
+| G1 | ~~システムグラフの同期が最大 10 分遅れる~~ **解消済み**: 変更をトリガーで記録し、次の読み取りの前にその Workspace を作り直す（migration 005） | — | [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md) §1 |
+| G2 | ~~レビュー権限が Workspace 単位~~ **解消済み**: 変更が及ぶすべてのプロジェクトで reviewer 権限を確認（事実・エンティティ・統合・同義語、MCP と Web UI の両方） | — | [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md) §3 |
 | G3 | エンティティのラベル・説明・クラスを直接編集するツールがない（同義語の追加と統合のみ）。事実のないエンティティだけを登録する手段もない | 中 | [MCP_TOOLS.md](MCP_TOOLS.md) |
 | G4 | 推論は対称・推移・逆プロパティのみ（OWL 2 RL 規則のサブセット）。クラス推論は行わない | 低 | [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) §7 |
 | G5 | `graph_query` は BGP のみ。SPARQL（OPTIONAL / UNION / FILTER / プロパティパス）とエンドポイントは未提供 | 低 | [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) §1 |
@@ -62,7 +62,6 @@
 ## 推奨する着手順
 
 1. **V1・V2**（実機接続）: 利用開始の前提になるため最優先
-2. **G1**（同期遅延）と **G2**（レビュー権限の厳密化）: 小さな変更で効果が大きい
-3. **V3**（小規模 LLM の評価）と **T1・T2**
-4. **G3**（エンティティ編集）と **K1**（slug の Workspace 単位化）
-5. その他の低優先度項目
+2. **V3**（小規模 LLM の評価）と **T1・T2**
+3. **G3**（エンティティ編集）と **K1**（slug の Workspace 単位化）
+4. その他の低優先度項目

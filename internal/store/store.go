@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -25,6 +26,9 @@ var (
 // Store wraps the SQLite database connection.
 type Store struct {
 	db *sql.DB
+	// graphSyncMu serializes system-graph syncs (periodic, on demand, and
+	// the refresh before a graph read).
+	graphSyncMu sync.Mutex
 }
 
 // Open opens (or creates) the SQLite database at dbPath and enables WAL and foreign keys.

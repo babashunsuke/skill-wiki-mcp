@@ -324,6 +324,7 @@ type ImportReport struct {
 // ontology; unknown terms are skipped and listed (propose them first).
 // Entities are matched by this workspace's entity IRIs, by owl:sameAs, or by label.
 func (s *Store) ImportGraphTurtle(ctx context.Context, workspace, src, creator string, acl *ACL) (*ImportReport, error) {
+	s.refreshForRead(ctx, workspace)
 	triples, _, err := rdf.ParseTurtle(src)
 	if err != nil {
 		return nil, err
@@ -356,10 +357,22 @@ func (s *Store) ImportGraphTurtle(ctx context.Context, workspace, src, creator s
 		}
 		return infos[k]
 	}
+	// Reified statements (rdf:Statement, e.g. our own provenance export) are
+	// annotations about facts, not facts: none of their triples is imported,
+	// including prov:wasDerivedFrom, which is also an ontology property.
+	statements := map[string]bool{}
+	for _, t := range triples {
+		if t.P.Value == rdf.NSRDF+"type" && t.O.Value == rdf.NSRDF+"Statement" {
+			statements[t.S.Value] = true
+		}
+	}
 	var factTriples []rdf.Triple
 	for _, t := range triples {
 		if t.S.Kind == rdf.Blank {
 			rep.Skipped = append(rep.Skipped, "blank-node subject skipped: _:"+t.S.Value)
+			continue
+		}
+		if statements[t.S.Value] {
 			continue
 		}
 		switch t.P.Value {

@@ -185,6 +185,8 @@ func classLocal(class string) string {
 
 // GetEntity returns an entity visible through acl. Merged entities are followed to their target.
 func (s *Store) GetEntity(ctx context.Context, id string, acl *ACL) (*GraphEntity, error) {
+	ws, _, _ := strings.Cut(id, ":")
+	s.refreshForRead(ctx, ws)
 	for range 5 {
 		e, err := scanEntity(s.db.QueryRowContext(ctx, `SELECT `+entityCols+` FROM graph_entities WHERE id = ?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -227,6 +229,7 @@ func (s *Store) entityAliases(ctx context.Context, id string) ([]string, error) 
 
 // GetFact returns a fact whose subject (and object) are visible through acl.
 func (s *Store) GetFact(ctx context.Context, id string, acl *ACL) (*GraphFact, error) {
+	s.refreshForRead(ctx, "")
 	f, err := scanFact(s.db.QueryRowContext(ctx, `SELECT `+factCols+` FROM graph_facts WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -301,6 +304,7 @@ func (s *Store) ProposeFacts(ctx context.Context, workspace string, inputs []Fac
 	if len(inputs) > 200 {
 		return nil, fmt.Errorf("at most 200 facts per call")
 	}
+	s.refreshForRead(ctx, workspace)
 	return s.proposeFacts(ctx, workspace, inputs, creator, "agent", acl)
 }
 

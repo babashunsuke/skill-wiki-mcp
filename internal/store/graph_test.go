@@ -161,9 +161,12 @@ func TestProposeReviewAndInfer(t *testing.T) {
 		t.Errorf("range violation not explained: %v", res.Facts[2].Errors)
 	}
 	// Proposed facts are not used for inference and are hidden by default.
+	// (System facts mirrored from skills are approved; count agent facts only.)
 	g, _ := st.LoadGraph(ctx, acl, "default", store.GraphLoadOptions{})
-	if len(g.Facts) != 0 {
-		t.Fatalf("proposed facts visible as approved: %d", len(g.Facts))
+	for _, f := range g.Facts {
+		if !strings.HasPrefix(f.ID, "sys-") {
+			t.Fatalf("proposed fact visible as approved: %+v", f)
+		}
 	}
 	ids := []string{res.Facts[0].FactID, res.Facts[1].FactID}
 	if _, n, err := st.ReviewFacts(ctx, ids, "approve", "verified", "reviewer-1"); err != nil || n != 2 {
@@ -313,8 +316,16 @@ func TestMergeAndTurtleRoundTrip(t *testing.T) {
 			created++
 		}
 	}
-	// compatibleWith (+ inferred symmetric statement is reified, not plain) and runsOn.
-	if created != 2 {
+	// Every approved explicit fact (compatibleWith, runsOn, and the system
+	// facts mirrored from skills) is imported; the inferred symmetric statement
+	// is reified, not plain, and its provenance is not imported as facts.
+	explicit := 0
+	for _, f := range g.Facts {
+		if !f.Inferred && f.Status == store.GraphApproved {
+			explicit++
+		}
+	}
+	if created != explicit || explicit < 2 {
 		t.Fatalf("import created %d facts: %+v skipped=%v", created, rep.Proposed.Facts, rep.Skipped)
 	}
 	// Re-import is idempotent (duplicates).
@@ -331,5 +342,99 @@ func TestMergeAndTurtleRoundTrip(t *testing.T) {
 		if _, _, err := rdf.ParseTurtle(out); err != nil {
 			t.Fatalf("invalid Turtle: %v\n%s", err, out)
 		}
+	}
+}
+
+func TestSystemGraphRefreshOnRead(t *testing.T) {
+	st, ctx := openGraphStore(t)
+	db := st.DB()
+	dirty := func() map[string]bool {
+		t.Helper()
+		rows, err := db.QueryContext(ctx, `SELECT workspace FROM graph_sync_dirty`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var w string
+			_ = rows.Scan(&w)
+			out[w] = true
+		}
+		return out
+	}
+	if d := dirty(); !d["default"] || !d["other"] {
+		t.Fatalf("source writes should mark both workspaces: %v", d)
+	}
+	if _, err := st.SyncSystemGraph(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if d := dirty(); len(d) != 0 {
+		t.Fatalf("sync should clear the marks: %v", d)
+	}
+	// A write marks only its own workspace (relation rows find it through the skill).
+	if _, err := db.ExecContext(ctx, `INSERT INTO skill_relations (skill_id, target_skill_id, relation) VALUES ('s-base', 's-build', 'related')`); err != nil {
+		t.Fatal(err)
+	}
+	if d := dirty(); !d["default"] || d["other"] {
+		t.Fatalf("relation should mark default only: %v", d)
+	}
+	g, err := st.LoadGraph(ctx, aclFor("default"), "default", store.GraphLoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range g.Out("default:skill/s-base") {
+		found = found || (f.Predicate == "swo:relatedTo" && f.Object == "default:skill/s-build")
+	}
+	if !found {
+		t.Fatal("relation written after the last sync is missing at the next read")
+	}
+	if d := dirty(); len(d) != 0 {
+		t.Fatalf("read should clear the mark it refreshed: %v", d)
+	}
+	// Deletes (including cascaded rows) are reflected too.
+	if _, err := db.ExecContext(ctx, `DELETE FROM skills WHERE id = 's-env'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetEntity(ctx, "default:skill/s-env", aclFor("default")); err == nil {
+		t.Fatal("deleted skill still in the graph")
+	}
+	// A wiki article in another workspace refreshes on a cross-workspace read.
+	if _, err := db.ExecContext(ctx, `INSERT INTO wiki_articles (id, workspace, slug, title, storage_path, created_at, updated_at) VALUES ('w-o', 'other', 'other-note', 'Other note', 'wiki/x.md', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	g, err = st.LoadGraph(ctx, aclFor("other"), "", store.GraphLoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Entities["other:wiki/other-note"] == nil {
+		t.Fatal("wiki article not mirrored at the next read")
+	}
+}
+
+func TestReviewScopes(t *testing.T) {
+	st, ctx := openGraphStore(t)
+	res, err := st.ProposeFacts(ctx, "default", []store.FactInput{
+		{Subject: store.EntityRef{ID: "default:skill/s-build"}, Predicate: "swo:relatedTo", Object: &store.EntityRef{ID: "default:skill/s-base"}},
+	}, "agent", aclFor("default"))
+	if err != nil || res.Facts[0].FactID == "" {
+		t.Fatalf("propose: %+v %v", res, err)
+	}
+	scopes, err := st.ReviewScopes(ctx, []string{res.Facts[0].FactID}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []store.ReviewScope{{Workspace: "default"}, {Workspace: "default", Project: "alpha"}, {Workspace: "default", Project: "beta"}}
+	if len(scopes) != len(want) {
+		t.Fatalf("scopes: %+v", scopes)
+	}
+	for i := range want {
+		if scopes[i] != want[i] {
+			t.Fatalf("scopes: %+v, want %+v", scopes, want)
+		}
+	}
+	if _, err := st.ReviewScopes(ctx, []string{"no-such-fact"}, nil, nil); err == nil {
+		t.Fatal("unknown fact should be not found")
 	}
 }
