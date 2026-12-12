@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 
@@ -80,8 +81,21 @@ func Default() *Config {
 	}
 }
 
+// Overrides holds command-line values that take precedence over the config
+// file and environment variables. Empty fields are ignored.
+type Overrides struct {
+	ListenAddr string
+	DataDir    string
+}
+
 // Load reads configuration from a YAML file if path is non-empty, otherwise returns defaults.
 func Load(path string) (*Config, error) {
+	return LoadWithOverrides(path, Overrides{})
+}
+
+// LoadWithOverrides is like Load, but applies ov after the file and environment
+// variables and before validation, so overrides are normalized like any other source.
+func LoadWithOverrides(path string, ov Overrides) (*Config, error) {
 	cfg := Default()
 	if path != "" {
 		data, err := os.ReadFile(path)
@@ -102,6 +116,12 @@ func Load(path string) (*Config, error) {
 	if envSecret := os.Getenv("SKILL_WIKI_SESSION_SECRET"); envSecret != "" {
 		cfg.Auth.SessionSecret = envSecret
 	}
+	if ov.ListenAddr != "" {
+		cfg.Server.ListenAddr = ov.ListenAddr
+	}
+	if ov.DataDir != "" {
+		cfg.Server.DataDir = ov.DataDir
+	}
 	if cfg.Embedding.APIKey == "" && cfg.Embedding.APIKeyEnv != "" {
 		cfg.Embedding.APIKey = os.Getenv(cfg.Embedding.APIKeyEnv)
 	}
@@ -118,6 +138,11 @@ func Load(path string) (*Config, error) {
 func (c *Config) normalizeAndValidate() error {
 	if c.Server.ListenAddr == "" {
 		return errors.New("server.listen_addr must not be empty")
+	}
+	if _, port, err := net.SplitHostPort(c.Server.ListenAddr); err != nil {
+		return fmt.Errorf("invalid server.listen_addr %q: %w", c.Server.ListenAddr, err)
+	} else if port == "" {
+		return fmt.Errorf("invalid server.listen_addr %q: missing port", c.Server.ListenAddr)
 	}
 	if c.Server.DataDir == "" {
 		return errors.New("server.data_dir must not be empty")
