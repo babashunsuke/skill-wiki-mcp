@@ -32,14 +32,14 @@ package_target() {
   local stage="$DIST_DIR/$pkg_name"
 
   echo "Building $goos/$goarch..."
-  mkdir -p "$stage/deploy/mcp-clients" "$stage/docs" "$stage/skills"
+  mkdir -p "$stage/deploy/mcp-clients" "$stage/docs" "$stage/bootstrap-skills"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$stage/skill-wiki-mcp${ext}" ./cmd/skill-wiki-mcp
 
   cp README.md LICENSE "$NOTICES_FILE" "$stage/"
   cp deploy/config.example.yaml "$stage/deploy/"
   cp -r deploy/mcp-clients/* "$stage/deploy/mcp-clients/"
   cp -r docs/* "$stage/docs/"
-  cp -r skills/* "$stage/skills/"
+  cp -r bootstrap-skills/skill-wiki-* "$stage/bootstrap-skills/"
 
   if [ "$goos" = "linux" ]; then
     cp deploy/install.sh deploy/skill-wiki-mcp.service "$stage/deploy/"

@@ -54,7 +54,7 @@ func TestSemanticAndHybridSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
-	if err := st.Migrate(context.Background(), migrations.InitSQL, migrations.EmbeddingsSQL); err != nil {
+	if err := st.Migrate(context.Background(), migrations.All()...); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := storage.NewRepo(cfg.RepoDir(), true, cfg.Server.GitAuthorName, cfg.Server.GitAuthorEmail)

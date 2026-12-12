@@ -27,6 +27,11 @@ This Wiki follows the 3-layer LLM Wiki architecture:
 - Categories: ` + "`concepts`" + `, ` + "`workflows`" + `, ` + "`tools`" + `, ` + "`troubleshooting`" + `, or domain-specific slugs.
 - Cross-reference other articles using Markdown links: ` + "`[Article Title](wiki://<slug>)`" + ` or ` + "`[[slug]]`" + `.
 
+## Workspaces and Domains
+- Every article belongs to exactly one workspace. Cite only skills from that workspace; never merge knowledge across workspaces.
+- Classify articles with knowledge domains (` + "`domains`" + `, see ` + "`domain_list`" + `). An article may belong to several domains.
+- ` + "`index.md`" + ` and ` + "`changelog.md`" + ` cover all workspaces; agents read them through ` + "`wiki_read`" + `, which shows only what the caller may see.
+
 ## Source Attribution (Mandatory)
 Every Wiki article MUST record its provenance in frontmatter and in ` + "`wiki_sources`" + `:
 - ` + "`skill_id`" + `
@@ -80,7 +85,16 @@ func RenderArticleMarkdown(art store.WikiArticle, body string, refs []store.Wiki
 	fmt.Fprintf(&b, "wiki_id: %q\n", art.ID)
 	fmt.Fprintf(&b, "slug: %q\n", art.Slug)
 	fmt.Fprintf(&b, "title: %q\n", art.Title)
+	if art.Workspace != "" {
+		fmt.Fprintf(&b, "workspace: %q\n", art.Workspace)
+	}
 	fmt.Fprintf(&b, "category: %q\n", art.Category)
+	if len(art.Domains) > 0 {
+		b.WriteString("domains:\n")
+		for _, d := range art.Domains {
+			fmt.Fprintf(&b, "  - %q\n", d)
+		}
+	}
 	fmt.Fprintf(&b, "status: %q\n", art.Status)
 	fmt.Fprintf(&b, "revision: %d\n", art.Revision)
 	fmt.Fprintf(&b, "updated_at: %q\n", art.UpdatedAt.UTC().Format(time.RFC3339))

@@ -12,3 +12,14 @@ var InitSQL string
 //
 //go:embed 002_embeddings.sql
 var EmbeddingsSQL string
+
+// KnowledgeSQL contains migration 003: workspaces, domains, skill types,
+// policies, tool prerequisites, contexts, experiences, and wiki revisions.
+//
+//go:embed 003_knowledge.sql
+var KnowledgeSQL string
+
+// All returns every migration in order. Pass it to store.Migrate.
+func All() []string {
+	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL}
+}

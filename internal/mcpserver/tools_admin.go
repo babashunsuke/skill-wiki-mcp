@@ -6,6 +6,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/syun/skill-wiki-mcp/internal/auth"
+
 	"github.com/syun/skill-wiki-mcp/internal/store"
 )
 
@@ -42,17 +44,17 @@ type ServerStatusOutput struct {
 }
 
 func (s *Server) registerAdminTools() {
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "category_list",
-		Description: "List all skill categories and their item counts.",
+		Description: "List legacy skill categories with counts (prefer domain_list).",
 	}, s.handleCategoryList)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "project_list",
 		Description: "List all accessible projects and their registered skill counts.",
 	}, s.handleProjectList)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "server_status",
 		Description: "Return server uptime, latest Git commit, and skill/wiki/ingest/conflict counts.",
 	}, s.handleServerStatus)
@@ -63,7 +65,7 @@ func (s *Server) handleCategoryList(ctx context.Context, _ *mcp.CallToolRequest,
 	if err != nil {
 		return nil, CategoryListOutput{}, err
 	}
-	cats, err := s.store.ListCategories(ctx, principal.Projects)
+	cats, err := s.store.ListCategories(ctx, s.acl(ctx, principal, auth.CapRead))
 	if err != nil {
 		return nil, CategoryListOutput{}, err
 	}
@@ -75,7 +77,7 @@ func (s *Server) handleProjectList(ctx context.Context, _ *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, ProjectListOutput{}, err
 	}
-	projs, err := s.store.ListProjects(ctx, principal.Projects)
+	projs, err := s.store.ListProjects(ctx, s.acl(ctx, principal, auth.CapRead))
 	if err != nil {
 		return nil, ProjectListOutput{}, err
 	}
@@ -83,10 +85,11 @@ func (s *Server) handleProjectList(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 func (s *Server) handleServerStatus(ctx context.Context, _ *mcp.CallToolRequest, _ ServerStatusInput) (*mcp.CallToolResult, ServerStatusOutput, error) {
-	if _, err := requireRead(ctx); err != nil {
+	principal, err := requireRead(ctx)
+	if err != nil {
 		return nil, ServerStatusOutput{}, err
 	}
-	counts, err := s.store.GetServerCounts(ctx)
+	counts, err := s.store.GetServerCounts(ctx, s.acl(ctx, principal, auth.CapRead))
 	if err != nil {
 		return nil, ServerStatusOutput{}, err
 	}

@@ -28,7 +28,7 @@ func TestPhase4WebUIAndSEP2640(t *testing.T) {
 		Category:    "devops",
 		OriginType:  "wiki_generated",
 		Files: []mcpserver.FileInput{
-			{Path: "SKILL.md", Content: "# WebUI Demo\nTest content for UI."},
+			{Path: "SKILL.md", Content: "---\nname: webui-demo\ndescription: Skill for Web UI and SEP-2640 testing\n---\n# WebUI Demo\nTest content for UI."},
 		},
 	})
 	if isErr {

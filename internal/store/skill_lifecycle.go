@@ -88,8 +88,7 @@ func (s *Store) UpdateSkillVersion(ctx context.Context, p UpdateSkillVersionPara
 	}
 
 	sk, err := scanSkill(tx.QueryRowContext(ctx, `
-		SELECT id, project, name, slug, category, description, source_agent, source_path,
-		       origin_type, publish_status, active_version, revision, created_at, updated_at
+		SELECT `+skillColumns("")+`
 		FROM skills WHERE id = ?`, p.SkillID))
 	if err != nil {
 		return nil, err
@@ -142,10 +141,18 @@ func (s *Store) ListSkillHistory(ctx context.Context, skillID string) ([]SkillHi
 }
 
 // SetSkillPublishStatus updates publish_status and increments revision.
+// Publishing records the active version as the published version.
 func (s *Store) SetSkillPublishStatus(ctx context.Context, skillID, targetStatus string) (*Skill, error) {
+	return s.SetSkillPublishStatusVersion(ctx, skillID, targetStatus, "")
+}
+
+// SetSkillPublishStatusVersion updates publish_status; when publishing,
+// version (or the active version if empty) becomes the published version.
+func (s *Store) SetSkillPublishStatusVersion(ctx context.Context, skillID, targetStatus, version string) (*Skill, error) {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE skills SET publish_status = ?, revision = revision + 1, updated_at = ?
-		WHERE id = ?`, targetStatus, time.Now().UTC(), skillID)
+		UPDATE skills SET publish_status = ?, revision = revision + 1, updated_at = ?,
+			published_version = CASE WHEN ? = 'published' THEN COALESCE(NULLIF(?, ''), active_version) ELSE '' END
+		WHERE id = ?`, targetStatus, time.Now().UTC(), targetStatus, version, skillID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,8 +179,7 @@ func (s *Store) RollbackSkillVersion(ctx context.Context, skillID, targetVersion
 	}
 
 	sk, err := scanSkill(tx.QueryRowContext(ctx, `
-		SELECT id, project, name, slug, category, description, source_agent, source_path,
-		       origin_type, publish_status, active_version, revision, created_at, updated_at
+		SELECT `+skillColumns("")+`
 		FROM skills WHERE id = ?`, skillID))
 	if err != nil {
 		return nil, err

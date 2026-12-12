@@ -39,6 +39,9 @@ type ServerConfig struct {
 	GitEnabled        bool   `yaml:"git_enabled"`
 	GitAuthorName     string `yaml:"git_author_name"`
 	GitAuthorEmail    string `yaml:"git_author_email"`
+	// DisableBootstrapSkills stops the server from registering and
+	// publishing the embedded bootstrap skills (project "skill-wiki") at startup.
+	DisableBootstrapSkills bool `yaml:"disable_bootstrap_skills"`
 }
 
 // AuthConfig defines Bearer token authentication and RBAC settings.
@@ -48,7 +51,7 @@ type AuthConfig struct {
 	Tokens                 []TokenConfig `yaml:"tokens"`
 }
 
-// TokenConfig defines a single API token with role and project ACLs.
+// TokenConfig defines a single API token with role, workspace, and project ACLs.
 type TokenConfig struct {
 	ID        string   `yaml:"id"`
 	Name      string   `yaml:"name"`
@@ -56,6 +59,35 @@ type TokenConfig struct {
 	TokenHash string   `yaml:"token_hash,omitempty"`
 	Role      string   `yaml:"role"`
 	Projects  []string `yaml:"projects"`
+	// Workspaces the token's role applies to. Defaults to ["default"], which
+	// holds all data created before workspaces existed. "*" means all.
+	Workspaces []string `yaml:"workspaces,omitempty"`
+	// Grants give per-workspace roles. When set, they are used in addition
+	// to (role, workspaces, projects).
+	Grants []GrantConfig `yaml:"grants,omitempty"`
+	// TrustedEnvironment marks an agent/LLM environment approved for
+	// workspaces that set require_trusted_agent (e.g. corporate data).
+	TrustedEnvironment bool `yaml:"trusted_environment,omitempty"`
+}
+
+// GrantConfig assigns a role within one workspace (optionally limited to projects).
+type GrantConfig struct {
+	Workspace string   `yaml:"workspace"`
+	Role      string   `yaml:"role"`
+	Projects  []string `yaml:"projects,omitempty"`
+}
+
+// ValidRoles lists accepted role names, lowest to highest privilege.
+// "readonly" is an alias of "reader".
+var ValidRoles = []string{"readonly", "reader", "contributor", "editor", "reviewer", "publisher", "admin"}
+
+func validRole(r string) bool {
+	for _, v := range ValidRoles {
+		if v == r {
+			return true
+		}
+	}
+	return false
 }
 
 // Default returns a Config populated with safe default values.
@@ -173,13 +205,26 @@ func (c *Config) normalizeAndValidate() error {
 		if t.TokenHash == "" {
 			return fmt.Errorf("auth.tokens[%d] (%s): either token or token_hash is required", i, t.ID)
 		}
-		switch t.Role {
-		case "readonly", "editor", "admin":
-		default:
+		if !validRole(t.Role) {
 			return fmt.Errorf("auth.tokens[%d] (%s): invalid role %q", i, t.ID, t.Role)
 		}
 		if len(t.Projects) == 0 {
 			t.Projects = []string{"*"}
+		}
+		if len(t.Workspaces) == 0 {
+			t.Workspaces = []string{"default"}
+		}
+		for j := range t.Grants {
+			g := &t.Grants[j]
+			if g.Workspace == "" {
+				return fmt.Errorf("auth.tokens[%d] (%s): grants[%d].workspace is required", i, t.ID, j)
+			}
+			if !validRole(g.Role) {
+				return fmt.Errorf("auth.tokens[%d] (%s): grants[%d]: invalid role %q", i, t.ID, j, g.Role)
+			}
+			if len(g.Projects) == 0 {
+				g.Projects = []string{"*"}
+			}
 		}
 	}
 	return nil

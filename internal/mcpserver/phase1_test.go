@@ -40,19 +40,36 @@ func hashToken(tok string) string {
 
 func startTestServer(t *testing.T, dataDir string) (*httptest.Server, func()) {
 	t.Helper()
-	cfg := config.Default()
-	cfg.Server.DataDir = dataDir
-	cfg.Auth.Tokens = []config.TokenConfig{
+	return startTestServerWithTokens(t, dataDir, []config.TokenConfig{
 		{ID: "admin-all", Name: "admin", TokenHash: hashToken("tok-admin"), Role: "admin", Projects: []string{"*"}},
 		{ID: "editor-all", Name: "editor", TokenHash: hashToken("tok-editor"), Role: "editor", Projects: []string{"*"}},
 		{ID: "ro-alpha", Name: "ro-alpha", TokenHash: hashToken("tok-ro-alpha"), Role: "readonly", Projects: []string{"alpha"}},
+	})
+}
+
+func startTestServerWithTokens(t *testing.T, dataDir string, tokens []config.TokenConfig) (*httptest.Server, func()) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Server.DataDir = dataDir
+	cfg.Auth.Tokens = tokens
+	// Apply the same defaults config.Load would.
+	for i := range cfg.Auth.Tokens {
+		tk := &cfg.Auth.Tokens[i]
+		if len(tk.Workspaces) == 0 {
+			tk.Workspaces = []string{"default"}
+		}
+		for j := range tk.Grants {
+			if len(tk.Grants[j].Projects) == 0 {
+				tk.Grants[j].Projects = []string{"*"}
+			}
+		}
 	}
 
 	st, err := store.Open(cfg.DBPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Migrate(context.Background(), migrations.InitSQL, migrations.EmbeddingsSQL); err != nil {
+	if err := st.Migrate(context.Background(), migrations.All()...); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := storage.NewRepo(cfg.RepoDir(), true, cfg.Server.GitAuthorName, cfg.Server.GitAuthorEmail)
@@ -105,6 +122,12 @@ func callToolJSON[Out any](t *testing.T, session *mcp.ClientSession, name string
 		Arguments: args,
 	})
 	if err != nil {
+		// Tools above the caller's role are not listed, so calling one is
+		// an "unknown tool" protocol error: treat it as a denial.
+		if strings.Contains(err.Error(), "unknown tool") {
+			var zero Out
+			return zero, true
+		}
 		t.Fatalf("CallTool %s protocol error: %v", name, err)
 	}
 	var out Out

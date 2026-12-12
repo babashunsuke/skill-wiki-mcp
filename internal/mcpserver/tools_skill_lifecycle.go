@@ -10,7 +10,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/syun/skill-wiki-mcp/internal/auth"
+
 	"github.com/syun/skill-wiki-mcp/internal/security"
+	"github.com/syun/skill-wiki-mcp/internal/skillmd"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 	"github.com/syun/skill-wiki-mcp/internal/store"
 )
@@ -80,24 +83,24 @@ type SkillRollbackOutput struct {
 }
 
 func (s *Server) registerSkillLifecycleTools() {
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapContribute, &mcp.Tool{
 		Name:        "skill_update",
 		Description: "Register a new immutable version of an existing skill with optimistic revision locking.",
 	}, s.handleSkillUpdate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "skill_history",
 		Description: "List all registered versions, SHA-256 digests, and changelogs for a skill.",
 	}, s.handleSkillHistory)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapPublish, &mcp.Tool{
 		Name:        "skill_publish",
-		Description: "Change a skill's publish status (private, draft, review, published, archived). Requires admin role.",
+		Description: "Change a skill's publish status (private, draft, review, published, archived). Requires publisher role; validates Agent Skills format.",
 	}, s.handleSkillPublish)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapPublish, &mcp.Tool{
 		Name:        "skill_rollback",
-		Description: "Roll back a skill's active version to a previously registered immutable version. Requires admin role.",
+		Description: "Roll back a skill's active version to a previously registered immutable version. Requires publisher role.",
 	}, s.handleSkillRollback)
 }
 
@@ -112,13 +115,18 @@ func (s *Server) handleSkillUpdate(ctx context.Context, _ *mcp.CallToolRequest, 
 		return nil, SkillUpdateOutput{}, errors.New("files must not be empty")
 	}
 
-	sk, err := s.store.GetSkillByID(ctx, in.SkillID)
+	principal, err := requireAny(ctx, auth.CapContribute)
 	if err != nil {
 		return nil, SkillUpdateOutput{}, err
 	}
-	principal, err := requireWrite(ctx, sk.Project)
+	sk, err := s.visibleSkill(ctx, principal, auth.CapContribute, in.SkillID)
 	if err != nil {
 		return nil, SkillUpdateOutput{}, err
+	}
+	// Approved policies cannot be changed by ordinary wiki/skill updates.
+	isGoverned := sk.SkillType == store.TypePolicy || sk.SkillType == store.TypePrerequisite
+	if isGoverned && sk.ApprovalStatus == "approved" && !s.allowed(ctx, principal, auth.CapReview, sk.Workspace, sk.Project) {
+		return nil, SkillUpdateOutput{}, errors.New("permission denied: this policy/prerequisite is approved; only a reviewer can register a new version")
 	}
 
 	payloads, skillMDContent, bundleSHA, err := s.validateAndBuildPayloads(in.Files)
@@ -174,6 +182,12 @@ func (s *Server) handleSkillUpdate(ctx context.Context, _ *mcp.CallToolRequest, 
 		_ = s.repo.RemoveRawSkillDir(storageRelDir)
 		return nil, SkillUpdateOutput{}, err
 	}
+	if isGoverned {
+		// A new version must be reviewed again before it takes effect.
+		if reset, err := s.store.UpdateSkillMetadata(ctx, store.SkillMetadataUpdate{SkillID: sk.ID, ResetApproval: true}); err == nil {
+			updated = reset
+		}
+	}
 	s.indexEmbedding(ctx, "skill", sk.ID, sk.Name+"\n"+updated.Description+"\n"+skillMDContent)
 
 	_ = s.store.RecordAudit(ctx, principal.TokenID, string(principal.Role), "skill_update", "skill", sk.ID, "ok", map[string]any{
@@ -197,12 +211,9 @@ func (s *Server) handleSkillHistory(ctx context.Context, _ *mcp.CallToolRequest,
 	if in.SkillID == "" {
 		return nil, SkillHistoryOutput{}, errors.New("skill_id is required")
 	}
-	sk, err := s.store.GetSkillByID(ctx, in.SkillID)
+	sk, err := s.visibleSkill(ctx, principal, auth.CapRead, in.SkillID)
 	if err != nil {
 		return nil, SkillHistoryOutput{}, err
-	}
-	if !principal.CanAccessProject(sk.Project) {
-		return nil, SkillHistoryOutput{}, errors.New("permission denied: project access restricted")
 	}
 
 	versions, err := s.store.ListSkillHistory(ctx, sk.ID)
@@ -217,12 +228,9 @@ func (s *Server) handleSkillHistory(ctx context.Context, _ *mcp.CallToolRequest,
 }
 
 func (s *Server) handleSkillPublish(ctx context.Context, _ *mcp.CallToolRequest, in SkillPublishInput) (*mcp.CallToolResult, SkillPublishOutput, error) {
-	principal, err := requirePrincipal(ctx)
+	principal, err := requireAny(ctx, auth.CapPublish)
 	if err != nil {
 		return nil, SkillPublishOutput{}, err
-	}
-	if !principal.Role.IsAdmin() {
-		return nil, SkillPublishOutput{}, errors.New("permission denied: admin role required for skill_publish")
 	}
 	if in.SkillID == "" {
 		return nil, SkillPublishOutput{}, errors.New("skill_id is required")
@@ -234,17 +242,23 @@ func (s *Server) handleSkillPublish(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil, SkillPublishOutput{}, fmt.Errorf("invalid target_status %q", in.TargetStatus)
 	}
 
-	sk, err := s.store.GetSkillByID(ctx, in.SkillID)
+	sk, err := s.visibleSkill(ctx, principal, auth.CapPublish, in.SkillID)
 	if err != nil {
 		return nil, SkillPublishOutput{}, err
-	}
-	if !principal.CanAccessProject(sk.Project) {
-		return nil, SkillPublishOutput{}, errors.New("permission denied: project access restricted")
 	}
 
 	ver, _, err := s.store.GetSkillVersion(ctx, sk.ID, in.Version)
 	if err != nil {
 		return nil, SkillPublishOutput{}, err
+	}
+	if in.TargetStatus == "published" {
+		// Published skills are served to standard clients: they must be valid Agent Skills.
+		if err := skillmd.Check(ver.SkillMDContent, sk.Slug); err != nil {
+			return nil, SkillPublishOutput{}, fmt.Errorf("%w; fix it with skill_update first", err)
+		}
+		if (sk.SkillType == store.TypePolicy || sk.SkillType == store.TypePrerequisite) && sk.ApprovalStatus != "approved" {
+			return nil, SkillPublishOutput{}, errors.New("a policy or prerequisite must be approved (skill_review) before it is published")
+		}
 	}
 
 	var pubPath string
@@ -260,7 +274,7 @@ func (s *Server) handleSkillPublish(ctx context.Context, _ *mcp.CallToolRequest,
 		}
 	}
 
-	updated, err := s.store.SetSkillPublishStatus(ctx, sk.ID, in.TargetStatus)
+	updated, err := s.store.SetSkillPublishStatusVersion(ctx, sk.ID, in.TargetStatus, ver.Version)
 	if err != nil {
 		return nil, SkillPublishOutput{}, err
 	}
@@ -280,23 +294,17 @@ func (s *Server) handleSkillPublish(ctx context.Context, _ *mcp.CallToolRequest,
 }
 
 func (s *Server) handleSkillRollback(ctx context.Context, _ *mcp.CallToolRequest, in SkillRollbackInput) (*mcp.CallToolResult, SkillRollbackOutput, error) {
-	principal, err := requirePrincipal(ctx)
+	principal, err := requireAny(ctx, auth.CapPublish)
 	if err != nil {
 		return nil, SkillRollbackOutput{}, err
-	}
-	if !principal.Role.IsAdmin() {
-		return nil, SkillRollbackOutput{}, errors.New("permission denied: admin role required for skill_rollback")
 	}
 	if in.SkillID == "" || in.TargetVersion == "" {
 		return nil, SkillRollbackOutput{}, errors.New("skill_id and target_version are required")
 	}
 
-	sk, err := s.store.GetSkillByID(ctx, in.SkillID)
+	sk, err := s.visibleSkill(ctx, principal, auth.CapPublish, in.SkillID)
 	if err != nil {
 		return nil, SkillRollbackOutput{}, err
-	}
-	if !principal.CanAccessProject(sk.Project) {
-		return nil, SkillRollbackOutput{}, errors.New("permission denied: project access restricted")
 	}
 
 	updated, err := s.store.RollbackSkillVersion(ctx, sk.ID, in.TargetVersion)

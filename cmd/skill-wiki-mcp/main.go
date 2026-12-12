@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +31,13 @@ import (
 const shutdownTimeout = 5 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "bootstrap-skills" {
+		if err := runBootstrapSkills(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bootstrap-skills:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "push" {
 		if err := cli.RunPush(os.Args[2:]); err != nil {
 			slog.Error("push failed", "error", err)
@@ -57,8 +67,8 @@ func run(logger *slog.Logger, args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		if fs.Arg(0) == "push" {
-			return errors.New("the push subcommand must come first: skill-wiki-mcp push [push flags]")
+		if fs.Arg(0) == "push" || fs.Arg(0) == "bootstrap-skills" {
+			return fmt.Errorf("the %s subcommand must come first: skill-wiki-mcp %s [flags]", fs.Arg(0), fs.Arg(0))
 		}
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
@@ -81,7 +91,7 @@ func run(logger *slog.Logger, args []string) error {
 		}
 	}()
 
-	if err := st.Migrate(context.Background(), migrations.InitSQL, migrations.EmbeddingsSQL); err != nil {
+	if err := st.Migrate(context.Background(), migrations.All()...); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
@@ -98,6 +108,12 @@ func run(logger *slog.Logger, args []string) error {
 	srv, err := mcpserver.New(cfg, st, repo)
 	if err != nil {
 		return fmt.Errorf("initialize mcp server: %w", err)
+	}
+	if !cfg.Server.DisableBootstrapSkills {
+		// A failure here must not stop the server: the skills can be installed with the CLI.
+		if err := srv.SyncBootstrapSkills(context.Background()); err != nil {
+			logger.Warn("failed to sync bootstrap skills", "error", err)
+		}
 	}
 
 	// Listen before serving so that bind errors (address in use, permission
@@ -143,4 +159,60 @@ func run(logger *slog.Logger, args []string) error {
 		}
 	}
 	return runErr
+}
+
+// runBootstrapSkills writes the embedded bootstrap skills to a local skills
+// directory, so an agent can learn to use this server without first calling it.
+func runBootstrapSkills(args []string) error {
+	fs := flag.NewFlagSet("bootstrap-skills", flag.ContinueOnError)
+	dir := fs.String("dir", ".agents/skills", "Skills directory to write into (e.g. .claude/skills, .kiro/skills, .pi/skills)")
+	only := fs.String("only", "", "Comma-separated skill names (default: all)")
+	force := fs.Bool("force", false, "Overwrite existing files")
+	list := fs.Bool("list", false, "List the bundled skills and exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	skills, err := mcpserver.BootstrapFiles()
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(skills))
+	for n := range skills {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if *list {
+		for _, n := range names {
+			fmt.Println(n)
+		}
+		return nil
+	}
+	want := map[string]bool{}
+	for _, n := range strings.Split(*only, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			if _, ok := skills[n]; !ok {
+				return fmt.Errorf("unknown skill %q", n)
+			}
+			want[n] = true
+		}
+	}
+	for _, n := range names {
+		if len(want) > 0 && !want[n] {
+			continue
+		}
+		for _, f := range skills[n] {
+			dst := filepath.Join(*dir, n, filepath.FromSlash(f.Path))
+			if _, err := os.Stat(dst); err == nil && !*force {
+				return fmt.Errorf("%s exists (use -force to overwrite)", dst)
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dst, []byte(f.Content), 0o644); err != nil {
+				return err
+			}
+			fmt.Println("wrote", dst)
+		}
+	}
+	return nil
 }

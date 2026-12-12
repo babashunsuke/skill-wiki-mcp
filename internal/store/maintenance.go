@@ -63,9 +63,9 @@ func (s *Store) MergeWikiArticles(ctx context.Context, targetSlug, sourceSlug, m
 
 	var targetID string
 	var targetRev int
-	var targetCat, targetPath string
-	err = tx.QueryRowContext(ctx, `SELECT id, revision, category, storage_path FROM wiki_articles WHERE slug = ?`, targetSlug).
-		Scan(&targetID, &targetRev, &targetCat, &targetPath)
+	var targetCat, targetPath, targetWS string
+	err = tx.QueryRowContext(ctx, `SELECT id, revision, category, storage_path, workspace FROM wiki_articles WHERE slug = ?`, targetSlug).
+		Scan(&targetID, &targetRev, &targetCat, &targetPath, &targetWS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, fmt.Errorf("target wiki %q: %w", targetSlug, ErrNotFound)
 	}
@@ -73,13 +73,16 @@ func (s *Store) MergeWikiArticles(ctx context.Context, targetSlug, sourceSlug, m
 		return nil, nil, err
 	}
 
-	var sourceID string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM wiki_articles WHERE slug = ?`, sourceSlug).Scan(&sourceID)
+	var sourceID, sourceWS string
+	err = tx.QueryRowContext(ctx, `SELECT id, workspace FROM wiki_articles WHERE slug = ?`, sourceSlug).Scan(&sourceID, &sourceWS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, fmt.Errorf("source wiki %q: %w", sourceSlug, ErrNotFound)
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if sourceWS != targetWS {
+		return nil, nil, errors.New("cannot merge wiki articles across workspaces")
 	}
 
 	// Copy source references from source article into target article.
@@ -107,6 +110,12 @@ func (s *Store) MergeWikiArticles(ctx context.Context, targetSlug, sourceSlug, m
 		SET title = ?, summary = ?, status = 'active', revision = ?, updated_at = ?
 		WHERE id = ?`,
 		mergedTitle, mergedSummary, newRev, now, targetID); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO wiki_revisions (wiki_id, revision, title, summary, status, content_sha256, source_refs_json, author, note, created_at)
+		VALUES (?, ?, ?, ?, 'active', ?, (SELECT COALESCE(json_group_array(json_object('skill_id', skill_id, 'skill_version', skill_version)), '[]') FROM wiki_sources WHERE wiki_id = ?), 'web-ui', ?, ?)`,
+		targetID, newRev, mergedTitle, mergedSummary, sha256Hex(mergedContent), targetID, "merged "+sourceSlug, now); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM wiki_fts WHERE wiki_id = ?`, targetID); err != nil {
