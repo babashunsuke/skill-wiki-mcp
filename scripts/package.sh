@@ -39,7 +39,8 @@ package_target() {
   cp README.md LICENSE "$NOTICES_FILE" "$stage/"
   cp deploy/config.example.yaml "$stage/deploy/"
   cp -r deploy/mcp-clients/* "$stage/deploy/mcp-clients/"
-  cp -r docs/* "$stage/docs/"
+  # Ship only tracked docs, never local untracked notes.
+  git ls-files -z docs | xargs -0 cp --parents -t "$stage/"
   cp -r bootstrap-skills/skill-wiki-* "$stage/bootstrap-skills/"
 
   if [ "$goos" = "linux" ]; then

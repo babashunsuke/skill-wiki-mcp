@@ -53,7 +53,8 @@ install -m 0644 "$ROOT_DIR/deploy/config.example.yaml" "$DOC/"
 
 SHARE="$ROOT/usr/share/skill-wiki-mcp"
 mkdir -p "$SHARE"
-cp -r "$ROOT_DIR/docs" "$ROOT_DIR/skills" "$SHARE/"
+# Ship only tracked files, never local untracked notes.
+(cd "$ROOT_DIR" && git ls-files -z docs bootstrap-skills | grep -zv '\.go$' | xargs -0 cp --parents -t "$SHARE/")
 cp -r "$ROOT_DIR/deploy/mcp-clients" "$SHARE/"
 find "$SHARE" -type d -exec chmod 0755 {} + && find "$SHARE" -type f -exec chmod 0644 {} +
 
