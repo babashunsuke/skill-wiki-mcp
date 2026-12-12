@@ -84,6 +84,8 @@ sudo systemctl enable --now skill-wiki-mcp
 sudo systemctl status skill-wiki-mcp
 ```
 
+`.deb` の場合の手順は [SETUP.md](SETUP.md) にあります。`systemctl status` の `Docs:` 行にもこのファイルが表示されます。`token_hash` が初期値のまま、ポートが使用中、設定ファイルがない、といった設定の不備で起動に失敗すると、サービスは再起動を繰り返さずに終了コード 78 で止まり、`systemctl status` の最後に直し方を `setup:` で始まる行で表示します。
+
 > [!TIP]
 > セキュリティ上、インターネットへの直接公開は避け、Tailscale / Headscale 経由のプライベート IP にバインドすることを推奨します。
 

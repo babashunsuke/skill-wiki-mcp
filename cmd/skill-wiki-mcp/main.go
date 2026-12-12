@@ -56,6 +56,9 @@ func main() {
 
 	if err := run(logger, os.Args[1:]); err != nil {
 		logger.Error("skill-wiki-mcp failed", "error", err)
+		if printSetupHint(os.Stderr, err) {
+			os.Exit(exitConfig)
+		}
 		os.Exit(1)
 	}
 }
@@ -83,14 +86,14 @@ func run(logger *slog.Logger, args []string) error {
 		DataDir:    *dataDir,
 	})
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return &setupError{err: fmt.Errorf("load config: %w", err), configPath: *configPath}
 	}
 
 	// Validate auth before touching the data directory, so a bad config
 	// fails without creating files (possibly as the wrong user).
 	authenticator, err := auth.NewAuthenticator(cfg.Auth)
 	if err != nil {
-		return fmt.Errorf("initialize authenticator: %w", err)
+		return &setupError{err: fmt.Errorf("initialize authenticator: %w", err), configPath: *configPath}
 	}
 
 	st, err := store.Open(cfg.DBPath())
@@ -127,7 +130,11 @@ func run(logger *slog.Logger, args []string) error {
 	// denied) are reported synchronously as a startup failure.
 	ln, err := net.Listen("tcp", cfg.Server.ListenAddr)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", cfg.Server.ListenAddr, err)
+		err = fmt.Errorf("listen on %s: %w", cfg.Server.ListenAddr, err)
+		if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES) {
+			return &setupError{err: err, configPath: *configPath, listenAddr: cfg.Server.ListenAddr}
+		}
+		return err
 	}
 
 	httpSrv := &http.Server{

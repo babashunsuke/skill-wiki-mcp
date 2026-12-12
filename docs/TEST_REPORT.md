@@ -91,6 +91,7 @@
 | 書き込みが次の読み取りでグラフに出る | 成功 | `TestGraphFreshnessAndReviewScopes/writes_are_in_the_graph_at_the_next_read`（`skill_register` / `skill_classify` 直後に `graph_sync` なしで反映）、`TestSystemGraphRefreshOnRead`（Workspace ごとの印、同期で消える、関係・削除（カスケード含む）・別 Workspace の Wiki） |
 | プロジェクト限定 reviewer の範囲 | 成功 | `TestGraphFreshnessAndReviewScopes`（他プロジェクトにかかわる事実・エンティティの却下・同義語提案は拒否、範囲内は成功、拒否理由にプロジェクト名を出さない）、`TestReviewScopes` |
 | エンティティの登録・編集 | 成功 | `TestCreateAndUpdateEntity`（重複回避、改名で ID 維持・旧ラベルを同義語に、同義語の削除、事実を壊すクラス変更の拒否、未知クラス、楽観ロック、システム由来は同義語のみ・同期後も残る、見えないエンティティは not found）、`TestGraphEntityEditing`（contributor は編集不可、プロジェクト限定 editor の範囲、Web UI のフォーム表示と POST） |
+| 設定不備の案内 | 成功 | `TestSetupMistakesPrintSteps`（実バイナリを起動: token_hash が初期値・ポート使用中・設定ファイルなしで終了コード 78 と `setup:` の手順を出す）、`TestSetupHintOnlyForSetupErrors`、`TestTokenHashMustBeSHA256`（64桁の16進数以外を拒否） |
 | Wiki slug の Workspace 単位化 | 成功 | `TestWikiSlugPerWorkspaceMigration`（作り直しで子テーブルの行が残る、外部キーが有効に戻る、同じ slug を別 Workspace で使える・同じ Workspace では不可、ファイルの共有不可、トリガーが動く）、`TestWikiSlugPerWorkspace`（別ファイル、Workspace 指定なしでの解決・曖昧なときのエラー、見えない Workspace は not found、更新・履歴は指定 Workspace だけ、2種類のリソース URI、検索とグラフで区別、Web UI の選択画面） |
 | エンティティ編集のレビュー指摘への対応 | 成功 | `TestEntityEditReviewFixes`（以前からの違反はクラス変更を妨げない・新たな違反は拒否、CRLF の説明は変更扱いにしない、同期は値が変わったときだけ `updated_at` を進める・楽観ロック）、`TestGraphEntityEditing`（カンマを含む同義語が Web 保存で壊れない、同じフォームの再保存で変更が記録されない、廃止済みクラスが保存で変わらない） |
 | プロジェクト付きエンティティの提案でハングしない | 成功 | `TestGraphEntityEditing`（`project` 付きの登録。トランザクション中に別接続で問い合わせて停止していた既存の不具合を修正） |

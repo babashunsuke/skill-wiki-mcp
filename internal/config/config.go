@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -167,6 +168,10 @@ func LoadWithOverrides(path string, ov Overrides) (*Config, error) {
 	return cfg, nil
 }
 
+// ErrTokenHash marks a token entry without a usable token_hash, so that the
+// server can print setup steps instead of only the error.
+var ErrTokenHash = errors.New("set token_hash to the SHA-256 of a token")
+
 func (c *Config) normalizeAndValidate() error {
 	if c.Server.ListenAddr == "" {
 		return errors.New("server.listen_addr must not be empty")
@@ -203,7 +208,15 @@ func (c *Config) normalizeAndValidate() error {
 			t.Token = ""
 		}
 		if t.TokenHash == "" {
-			return fmt.Errorf("auth.tokens[%d] (%s): either token or token_hash is required", i, t.ID)
+			return fmt.Errorf("auth.tokens[%d] (%s): either token or token_hash is required: %w", i, t.ID, ErrTokenHash)
+		}
+		t.TokenHash = strings.ToLower(strings.TrimSpace(t.TokenHash))
+		if b, err := hex.DecodeString(t.TokenHash); err != nil || len(b) != sha256.Size {
+			what := "is not a SHA-256 hex digest (64 hex characters)"
+			if strings.HasPrefix(t.TokenHash, "replace_with") {
+				what = "is still the placeholder"
+			}
+			return fmt.Errorf("auth.tokens[%d] (%s): token_hash %s: %w", i, t.ID, what, ErrTokenHash)
 		}
 		if !validRole(t.Role) {
 			return fmt.Errorf("auth.tokens[%d] (%s): invalid role %q", i, t.ID, t.Role)
