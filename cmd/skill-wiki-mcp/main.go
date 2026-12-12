@@ -30,6 +30,9 @@ import (
 // remaining connections (e.g. idle SSE streams) are closed forcibly.
 const shutdownTimeout = 5 * time.Second
 
+// graphSyncInterval is how often the system part of the knowledge graph is rebuilt.
+const graphSyncInterval = 10 * time.Minute
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "bootstrap-skills" {
 		if err := runBootstrapSkills(os.Args[2:]); err != nil {
@@ -132,6 +135,22 @@ func run(logger *slog.Logger, args []string) error {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// Mirror skills, wiki articles, and experiences into the knowledge graph now and
+	// periodically (graph_sync does the same on demand). Failures are logged only.
+	go func() {
+		ticker := time.NewTicker(graphSyncInterval)
+		defer ticker.Stop()
+		for {
+			if _, err := st.SyncSystemGraph(ctx, ""); err != nil && ctx.Err() == nil {
+				logger.Warn("knowledge graph sync failed", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	defer stop()
 
 	serveErr := make(chan error, 1)

@@ -34,7 +34,7 @@ skill-wiki-mcp bootstrap-skills -dir <エージェントの skills ディレク�
 skill-wiki-mcp bootstrap-skills -dir <dir> -only skill-wiki-context,skill-wiki-tool-preparation
 ```
 
-通常の利用エージェントには `skill-wiki-context`、`skill-wiki-discovery`、`skill-wiki-tool-preparation`、`skill-wiki-experience` の4つで十分です。`skill-wiki-ingest` と `skill-wiki-maintenance` は管理担当のエージェントだけに置いてください。同じ Skill はサーバーの `skill-wiki` プロジェクトにも登録されるので、更新は `skill_get` で取得できます。
+通常の利用エージェントには `skill-wiki-context`、`skill-wiki-discovery`、`skill-wiki-tool-preparation`、`skill-wiki-experience` の4つで十分です。`skill-wiki-ingest` と `skill-wiki-maintenance` は管理担当のエージェントだけに置いてください。複数の技術にまたがる作業が多い場合は `semantic-context-resolution` と `knowledge-graph-query` を追加します。`ontology-discovery`、`ontology-ingest`、`ontology-maintenance` はグラフを整備する担当向けです（いずれの組み合わせも、実際のエージェントでの動作は**未検証**です）。同じ Skill はサーバーの `skill-wiki` プロジェクトにも登録されるので、更新は `skill_get` で取得できます。
 
 ## 3. Skills Extension に対応していないクライアント
 

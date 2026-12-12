@@ -21,19 +21,22 @@ import (
 
 // WikiSearchInput defines parameters for wiki_search.
 type WikiSearchInput struct {
-	Query     string   `json:"query,omitempty" jsonschema:"Keyword or natural-language search query"`
-	Workspace string   `json:"workspace,omitempty" jsonschema:"Filter by workspace"`
-	Domains   []string `json:"domains,omitempty" jsonschema:"Filter by knowledge domains (includes sub-domains)"`
-	Category  string   `json:"category,omitempty" jsonschema:"Filter by Wiki category"`
-	Status    string   `json:"status,omitempty" jsonschema:"Filter by status (active, conflict_review, archived)"`
-	Mode      string   `json:"mode,omitempty" jsonschema:"Search mode: hybrid (default), keyword, or semantic"`
-	Limit     int      `json:"limit,omitempty" jsonschema:"Maximum results to return (default 20)"`
+	Query       string   `json:"query,omitempty" jsonschema:"Keyword or natural-language search query"`
+	Workspace   string   `json:"workspace,omitempty" jsonschema:"Filter by workspace"`
+	Domains     []string `json:"domains,omitempty" jsonschema:"Filter by knowledge domains (includes sub-domains)"`
+	Category    string   `json:"category,omitempty" jsonschema:"Filter by Wiki category"`
+	Status      string   `json:"status,omitempty" jsonschema:"Filter by status (active, conflict_review, archived)"`
+	Mode        string   `json:"mode,omitempty" jsonschema:"Search mode: hybrid (default), keyword, or semantic"`
+	Limit       int      `json:"limit,omitempty" jsonschema:"Maximum results to return (default 20)"`
+	ExpandGraph bool     `json:"expand_graph,omitempty" jsonschema:"Also return articles related through the knowledge graph, with paths"`
 }
 
 // WikiSearchOutput returns matching Wiki article summaries.
 type WikiSearchOutput struct {
 	Results []store.WikiSearchResult `json:"results"`
 	Count   int                      `json:"count"`
+	// GraphRelated lists articles reached through the knowledge graph (expand_graph).
+	GraphRelated []GraphRelated `json:"graph_related,omitempty"`
 }
 
 // WikiReadInput defines parameters for wiki_read.
@@ -244,7 +247,11 @@ func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, i
 			}
 		}
 	}
-	return nil, WikiSearchOutput{Results: nonNil(results), Count: len(results)}, nil
+	out := WikiSearchOutput{Results: nonNil(results), Count: len(results)}
+	if in.ExpandGraph && strings.TrimSpace(in.Query) != "" {
+		out.GraphRelated = s.graphRelatedRefs(ctx, principal, in.Workspace, in.Query, "wiki://article/")
+	}
+	return nil, out, nil
 }
 
 func (s *Server) handleWikiRead(ctx context.Context, _ *mcp.CallToolRequest, in WikiReadInput) (*mcp.CallToolResult, WikiReadOutput, error) {

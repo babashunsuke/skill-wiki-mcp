@@ -68,10 +68,28 @@ SQLite（modernc、CGO なし、WAL）を使います。マイグレーション
 | `experiences(…, status)` | unverified / verified / rejected / incorporated |
 | `experiences_fts` | 経験の全文検索（trigram） |
 
+## 004_ontology（追加分）
+
+設計は [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) と [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md)。
+
+| テーブル / 列 | 内容 |
+|---|---|
+| `domains.label_en`, `domains.label_ja` | SKOS `prefLabel`（空なら `name` を使う）。ドメイン ID は変えない |
+| `onto_classes(id, iri, label_en, label_ja, comment, status, replaced_by, external)` | クラス（全 Workspace 共通）。`external = 1` は標準語彙（変更不可） |
+| `onto_subclass(class_id, parent_id)` | `rdfs:subClassOf`（多重継承可、循環は拒否） |
+| `onto_properties(id, iri, …, kind, domain_id, range_id, symmetric, transitive, irreflexive, acyclic, inverse_of, status, replaced_by, external)` | プロパティ |
+| `onto_versions(version, published_by, note, snapshot_json)` | 公開したスキーマのスナップショット（ロールバック用） |
+| `onto_proposals(id, kind, payload_json, rationale, workspace, status, proposed_by, proposer_token, reviewed_by, review_note, applied_version)` | 変更提案。`workspace` が空ならスキーマ変更 |
+| `graph_entities(id, workspace, project, key, class_id, label, label_ja, description, status, merged_into, origin, ref_kind, ref_id, same_as, …)` | 個体。`id = <workspace>:<key>`、`UNIQUE(workspace, key)` |
+| `graph_entity_aliases(entity_id, alias, alias_norm)` | 同義語（正規化済みの値で照合） |
+| `graph_facts(id, workspace, subject_id, predicate_id, object_id / object_literal, status, verification, inferred, rule, justification_json, source_*, evidence, conditions_json, software_versions_json, hardware_json, valid_from, valid_to, created_by, reviewed_by, …)` | 事実と来歴。システム由来は `sys-…`、推論は `inf-…` |
+
+初期データとして、クラス 22 件（PROV-O の4クラスを含む）とプロパティ 18 件を投入します。
+
 ## 移行と互換
 
 - 起動時に未適用のマイグレーションを順番に適用します。それぞれ1トランザクションです。
-- テスト `internal/store/migrate_test.go` で、v0.5 の DB（001 と 002 のみ）に 003 を適用してデータが残ること、2回適用しても変化しないことを確認しています。
+- テスト `internal/store/migrate_test.go` で、v0.5 の DB（001 と 002 のみ）に 003 以降を適用してデータが残ること、2回適用しても変化しないことを確認しています。004 は追加のみ（新しいテーブルと `domains` への列追加）です。
 - 戻す場合は、移行前の DB とリポジトリのバックアップから復元してください（[backup-restore.md](backup-restore.md)）。003 を取り消すダウンマイグレーションはありません。
 
 ## 既知の制限

@@ -55,3 +55,41 @@
 3. 原典更新 → stale 検出 → 再 ingest の通しテスト
 4. バックアップからの復元の通しテスト
 5. 大量データ（数千 Skill）での検索性能
+
+---
+
+# Ontology / Knowledge Graph 拡張のテスト
+
+- 実施日: 2026-12-12
+- 対象: `feat/ontology-graph`（migration 004、MCP ツール 19 件追加、Web UI 6 ページ追加）
+- コマンド: `go vet ./...`、`go test -race -count=1 ./...`
+- 結果: **全テスト成功**。既存テストは変更なしで成功（Bootstrap Skills の件数の期待値 6 → 11 のみ更新）
+
+| 要件 | 結果 | テスト |
+|---|---|---|
+| 既存 Skill のグラフ化 | 成功 | `TestSystemGraphSyncAndVisibility`（Skill・種別→クラス・依存・ツール関連付け・プロジェクト、削除の反映、冪等）、実バイナリ起動時に Bootstrap Skills がグラフに入ることを確認 |
+| 同義語・重複の扱い | 成功 | `TestProposeReviewAndInfer`（別名で同一エンティティに解決）、`TestMergeAndTurtleRoundTrip`（統合、事実の付け替え、統合元は統合先へ転送）、`TestOntologyAndKnowledgeGraph/ontology_governance`（同義語提案の承認後に検索可能） |
+| カテゴリー（クラス）横断検索 | 成功 | `…/traversal,_path,_inference_explanation`（日本語の別名、サブクラスを含むクラス絞り込み） |
+| 依存関係の探索 | 成功 | 同上（近傍、経路、推移的 `dependsOn`）、`TestReasoner` |
+| 条件付きの事実 | 成功 | `TestProposeReviewAndInfer`（ソフトウェア版）、`…/traversal…`（条件付きの前提が説明に出る）、有効期間外の事実は前提・既定表示から除外（`LoadGraph`） |
+| ポリシー・事前準備 | 成功 | `…/semantic_context_resolution`（グラフから Policy を追加しない）。明示評価は既存テスト（`TestDesignKnowledgeModel`）が引き続き成功 |
+| 来歴 | 成功 | `TestProposeReviewAndInfer`（出典・根拠・版・レビュー者が保存される）、Turtle 出力の `rdf:Statement` / `prov:*` |
+| RDF 入出力 | 成功 | `TestTurtleRoundTrip`、`TestTurtleErrors`、`TestMergeAndTurtleRoundTrip`（出力→別 Workspace へ取り込み→再取り込みは重複）、`…/turtle_export_and_import`（未知プロパティの報告） |
+| オントロジー変更の整合性 | 成功 | `TestOntologyGovernance`（承認は下書き、公開で反映、廃止と移行、影響分析、ロールバック）、`TestValidateSchema`、`…/ontology_governance`（`*` 権限の要求、`dry_run`） |
+| 不正な関係の検出 | 成功 | `TestValidateFacts`（range、未知プロパティ、リテラル、非反射、循環、矛盾、廃止、参照切れ）、`TestProposeReviewAndInfer`（提案時の拒否） |
+| 推論の説明 | 成功 | `TestReasoner`（規則と根拠）、`…/traversal…`（`graph_explain` の導出木） |
+| Workspace 分離 | 成功 | `TestSystemGraphSyncAndVisibility`（プロジェクト単位の非表示、隠れたエンティティ経由の推論を出さない、件数）、`…/workspace_isolation`（検索・取得・出力・クエリ・書き込み・Workspace 横断の事実）、`…/web_UI_pages`、影響分析の件数 |
+| 既存機能との互換性 | 成功 | 既存の全テスト。既存ツールへの追加入力はすべて省略可能 |
+| Semantic Context Resolver | 成功 | `…/semantic_context_resolution`（一致エンティティ、経路と理由、環境との競合を警告、`expand_graph`） |
+| Hermes、Pi、Kiro | **未検証** | 実機がないため未実施 |
+| 小規模ローカル LLM でのグラフ系ツールの使いこなし | **未検証** | 未実施 |
+
+## 手動確認
+
+- 実バイナリを空のデータディレクトリで起動し、起動時の同期で Bootstrap Skills がグラフに入ること（`graph_search`）、初期オントロジー（クラス 22、プロパティ 18、版 0）が返ることを確認しました。
+
+## 未実施
+
+- 数万件規模のグラフでの性能
+- 外部トリプルストア・外部推論器との接続（インターフェースのみ）
+- OWL / SHACL / SPARQL の適合性テスト（準拠を主張していないため対象外）

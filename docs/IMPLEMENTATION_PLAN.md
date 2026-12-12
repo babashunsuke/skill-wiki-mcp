@@ -123,3 +123,59 @@ Phase 1〜6 をすべて実装しました。テスト結果は [TEST_REPORT.md]
 - サーバー側 LLM による自動 Wiki 化（オプション扱い）。
 - Hermes / Pi / Kiro との実機接続テスト。実環境がないため **未検証** として扱う。
 - 小規模ローカル LLM でのツール選択精度の検証（未検証）。
+
+---
+
+# Ontology / Knowledge Graph 拡張（2026-12-12）
+
+## 8. 既存実装の調査結果
+
+| 既存の仕組み | Ontology / Graph との対応 | 方針 |
+|---|---|---|
+| `domains`（親子、別名、関連） | SKOS の Concept / ConceptScheme（`broader`、`altLabel`、`related`） | ID を維持したまま SKOS として出力。`label_en` / `label_ja` を追加 |
+| `skills.skill_type` | クラス（Skill / Policy / Prerequisite / Workflow） | システムグラフでクラスに写す |
+| `skill_relations` | `swo:dependsOn` / `relatedTo` / `conflictsWith` / `supersedes` | 既存の循環検査は維持し、グラフ側にも写す |
+| `tool_bindings` | MCPServer / MCPTool と `governedBy` / `requiresBefore` | 具体的なサーバー・ツールだけを写す |
+| `wiki_sources` / `wiki_links` | `prov:wasDerivedFrom` / `swo:relatedTo` | 写す |
+| `experiences` | `swo:Experience`、`swo:about` | 写す |
+| ACL（`store.ACL`、`access.ACL`） | グラフの可視範囲 | すべての読み取りを ACL 済みの `GraphView` 上で計算 |
+| `resolveGoverned` | ポリシーの明示評価 | 変更しない。グラフは参考情報としてだけ加える |
+| 検索（`ExtractTerms`） | エンティティ検索 | 同じ語分割を使う |
+
+既存の問題点（グラフ化で考慮したもの）:
+- 関係は Skill 同士しか表せず、技術・ハードウェア・障害などを主語にできない。
+- 来歴は Wiki → Skill の出典だけで、条件（版・ハードウェア）や有効期間を持てない。
+- 分類（ドメイン）と「種類」を区別する仕組みがない。
+
+## 9. 段階的な実装計画
+
+| Phase | 内容 | 今回 |
+|---|---|---|
+| 1 | 調査、オントロジー表（クラス・プロパティ・階層）、初期語彙、SKOS ラベル | 実装 |
+| 2 | Knowledge Graph（エンティティ・事実・来歴）、提案とレビュー、既存データのグラフ化、同義語・重複 | 実装 |
+| 3 | Semantic Context Resolver（`context_resolve` の `graph`、`skill_search` / `wiki_search` の `expand_graph`） | 実装 |
+| 4 | Turtle 入出力、SHACL 風の検証、PROV-O による来歴出力 | 実装 |
+| 5 | 推論（OWL 2 RL 規則のサブセット）、BGP クエリ、`GraphBackend` / `Reasoner` の抽象化 | 実装（完全な OWL 推論・SPARQL・外部ストア接続は対象外） |
+| 6 | Web UI（オントロジー、グラフ検索、エンティティ、来歴・推論の説明、レビュー、重複・矛盾）、ガバナンス（版管理、廃止、移行、ロールバック、影響分析）、Bootstrap Skills 5件 | 実装 |
+
+各 Phase で `go vet ./...` と `go test -race -count=1 ./...` を実行し、既存テストが変更なしで通ることを確認した。
+
+## 10. 成果物
+
+- 設計: [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md)、[KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md)
+- マイグレーション: `migrations/004_ontology.sql`（追加のみ）
+- パッケージ: `internal/rdf`（Turtle 読み書き）、`internal/ontology`（スキーマ、推論、検証。ストレージ非依存）、`internal/store/ontology_store.go`・`graph_*.go`
+- MCP ツール 19 件（[MCP_TOOLS.md](MCP_TOOLS.md)）
+- Web UI: `/ui/ontology`、`/ui/ontology.ttl`、`/ui/graph`、`/ui/graph/entity`、`/ui/graph/fact`、`/ui/graph/review`
+- Bootstrap Skills: `ontology-discovery`、`ontology-ingest`、`ontology-maintenance`、`knowledge-graph-query`、`semantic-context-resolution`
+
+## 11. 既知の制限
+
+- 推論は対称・推移・逆プロパティのみ。クラス推論（`rdfs:domain` からの型推論など）は行わない（検証で不一致を報告する方針）。
+- `graph_query` は BGP のみで SPARQL ではない。SPARQL エンドポイントは提供しない。
+- 検証は SHACL 風であり、SHACL の Shapes グラフは読まない。
+- SKOS は出力のみ。Turtle からのドメイン取り込みは未実装。
+- Turtle の無名空白ノード `[ ]` とコレクション `( )` は読めない。
+- グラフは Workspace 単位でメモリに読み込む。数十万件規模では外部ストアが必要。
+- システムグラフの同期は起動時・10 分ごと・`graph_sync`・オントロジー公開時。Skill を更新した直後は最大 10 分古い場合がある。
+- Hermes / Pi / Kiro、小規模ローカル LLM での利用は **未検証**。

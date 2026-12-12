@@ -123,6 +123,11 @@ Bootstrap Skills をエージェントのスキルディレクトリ（`.agents/
 - [skill-wiki-experience](../bootstrap-skills/skill-wiki-experience/SKILL.md): 作業経験の登録
 - [skill-wiki-ingest](../bootstrap-skills/skill-wiki-ingest/SKILL.md): ローカルの `SKILL.md` の登録と Wiki 化（管理担当向け）
 - [skill-wiki-maintenance](../bootstrap-skills/skill-wiki-maintenance/SKILL.md): Wiki の整合性検査と改善（管理担当向け）
+- [semantic-context-resolution](../bootstrap-skills/semantic-context-resolution/SKILL.md): グラフを使ったコンテキスト解決
+- [knowledge-graph-query](../bootstrap-skills/knowledge-graph-query/SKILL.md): 技術・Skill・ツール・障害の関係を調べる
+- [ontology-discovery](../bootstrap-skills/ontology-discovery/SKILL.md): 使うべきクラス・プロパティを探す
+- [ontology-ingest](../bootstrap-skills/ontology-ingest/SKILL.md): 記事や Skill から事実を抽出して提案する（整備担当向け）
+- [ontology-maintenance](../bootstrap-skills/ontology-maintenance/SKILL.md): オントロジーの提案・レビュー・公開と品質検査（整備担当向け）
 
 同じ Skill はサーバー起動時に `default` Workspace の `skill-wiki` プロジェクトにも登録・公開されます。詳しくは [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) を参照してください。
 

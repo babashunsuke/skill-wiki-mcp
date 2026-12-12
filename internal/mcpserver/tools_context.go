@@ -39,6 +39,8 @@ type ContextResolveInput struct {
 	Agent       string   `json:"agent,omitempty" jsonschema:"Agent name, e.g. claude-code, codex, hermes"`
 	Environment []string `json:"environment,omitempty" jsonschema:"Runtime environment labels, e.g. ubuntu-24.04, yocto-scarthgap"`
 	MaxResults  int      `json:"max_results,omitempty" jsonschema:"Maximum reference skills (default 5). Policies and required prerequisites are never cut."`
+	Graph       *bool    `json:"graph,omitempty" jsonschema:"Use the knowledge graph to add related skills, articles, and compatibility notes with paths (default true)"`
+	GraphDepth  int      `json:"graph_depth,omitempty" jsonschema:"Graph hops from matched entities (default 2, max 3)"`
 }
 
 // ResolvedItem is a skill selected for the context, with the reason.
@@ -88,6 +90,7 @@ type ContextResolveOutput struct {
 	Skills           []ResolvedItem       `json:"skills"`
 	Wiki             []ResolvedWiki       `json:"wiki"`
 	Experiences      []ResolvedExperience `json:"experiences"`
+	Graph            *GraphContext        `json:"graph,omitempty"`
 	Blocked          bool                 `json:"blocked"`
 	BlockReasons     []string             `json:"block_reasons,omitempty"`
 	Warnings         []string             `json:"warnings,omitempty"`
@@ -585,6 +588,20 @@ func (s *Server) handleContextResolve(ctx context.Context, _ *mcp.CallToolReques
 		out.Experiences = append(out.Experiences, ResolvedExperience{ExperienceID: e.ID, Kind: e.Kind, Title: e.Title, Summary: e.Summary, Status: e.Status, Trust: trust})
 	}
 	out.Experiences = nonNil(out.Experiences)
+
+	if in.Graph == nil || *in.Graph {
+		var seeds []string
+		for _, it := range out.Skills {
+			seeds = append(seeds, store.EntityID(ws, "skill/"+it.SkillID))
+		}
+		gc, err := s.semanticContext(ctx, p, semanticRequest{workspace: ws, task: in.Task, env: in.Environment, seeds: seeds, depth: in.GraphDepth})
+		if err != nil {
+			out.Warnings = append(out.Warnings, "graph context unavailable: "+err.Error())
+		} else {
+			s.applyGraphToContext(ctx, p, &out, gc, max)
+			out.Graph = gc
+		}
+	}
 
 	c := store.Context{ID: ctxID, TokenID: p.TokenID, Agent: nz(in.Agent, p.Name), Workspace: ws, Project: in.Project, Task: in.Task, Domains: nonNil(domains), ExpiresAt: time.Now().UTC().Add(contextTTL)}
 	if err := s.store.SaveContext(ctx, c); err != nil {

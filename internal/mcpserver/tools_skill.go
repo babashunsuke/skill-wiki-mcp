@@ -99,6 +99,7 @@ type SkillSearchInput struct {
 	PublishStatus   string   `json:"publish_status,omitempty" jsonschema:"Filter by publish status"`
 	Version         string   `json:"version,omitempty" jsonschema:"Filter by active version"`
 	Mode            string   `json:"mode,omitempty" jsonschema:"hybrid (default), keyword, or semantic"`
+	ExpandGraph     bool     `json:"expand_graph,omitempty" jsonschema:"Also return skills related through the knowledge graph (dependencies, synonyms, technologies), with paths"`
 	Limit           int      `json:"limit,omitempty" jsonschema:"Maximum results (default 20)"`
 }
 
@@ -106,6 +107,8 @@ type SkillSearchInput struct {
 type SkillSearchOutput struct {
 	Results []store.SkillSearchResult `json:"results"`
 	Count   int                       `json:"count"`
+	// GraphRelated lists skills reached through the knowledge graph (expand_graph).
+	GraphRelated []GraphRelated `json:"graph_related,omitempty"`
 }
 
 // SkillGetInput defines parameters for skill_get.
@@ -568,7 +571,11 @@ func (s *Server) handleSkillSearch(ctx context.Context, _ *mcp.CallToolRequest, 
 		}
 	}
 
-	return nil, SkillSearchOutput{Results: nonNil(results), Count: len(results)}, nil
+	out := SkillSearchOutput{Results: nonNil(results), Count: len(results)}
+	if in.ExpandGraph && strings.TrimSpace(in.Query) != "" {
+		out.GraphRelated = s.graphRelatedRefs(ctx, principal, in.Workspace, in.Query, "skill-id:")
+	}
+	return nil, out, nil
 }
 
 // matchesFilter re-checks structured filters for a single skill found by semantic search.
