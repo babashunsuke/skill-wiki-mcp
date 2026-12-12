@@ -24,3 +24,30 @@ jobs:
 
       - name: Test
         run: go test -v -count=1 -timeout 60s ./...
+
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build packages
+        run: ./scripts/package.sh
+
+      - name: Test .deb on Ubuntu 24.04
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD/dist:/dist:ro" -v "$PWD/scripts/test-deb.sh:/test-deb.sh:ro" \
+            ubuntu:24.04 bash -c 'bash /test-deb.sh /dist/*.deb'
+
+      - name: Test .deb on Ubuntu 26.04
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD/dist:/dist:ro" -v "$PWD/scripts/test-deb.sh:/test-deb.sh:ro" \
+            ubuntu:26.04 bash -c 'bash /test-deb.sh /dist/*.deb'
+
+      - name: Test .deb under systemd
+        run: sudo ./scripts/test-deb-systemd.sh "$(ls "$PWD"/dist/*.deb)"

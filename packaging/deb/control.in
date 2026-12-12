@@ -1,0 +1,12 @@
+Package: skill-wiki-mcp
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: shunsuke baba <babashunsuke@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: git, passwd
+Section: net
+Priority: optional
+Homepage: https://github.com/babashunsuke/skill-wiki-mcp
+Description: Skill Wiki MCP server
+ Shares agent skills and an LLM wiki between AI agents over the Model
+ Context Protocol (Streamable HTTP). Runs as a systemd service.

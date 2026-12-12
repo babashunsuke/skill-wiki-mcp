@@ -25,8 +25,19 @@ A Go MCP server for centrally managing Agent Skills across projects and AI agent
 ## Download
 
 Pre-built binaries for Linux (`amd64`) and Windows (`amd64`) are available on the [GitHub Releases](https://github.com/babashunsuke/skill-wiki-mcp/releases/latest) page:
+- `skill-wiki-mcp_<version>_amd64.deb` (Ubuntu 24.04 / 26.04)
 - `skill-wiki-mcp-<version>-linux-amd64.tar.gz`
 - `skill-wiki-mcp-<version>-windows-amd64.zip`
+
+### Install on Ubuntu (`.deb`)
+```bash
+sudo apt install ./skill-wiki-mcp_<version>_amd64.deb
+sudoedit /etc/skill-wiki-mcp/config.yaml   # replace every token_hash
+sudo systemctl enable --now skill-wiki-mcp
+```
+The package installs `/usr/bin/skill-wiki-mcp` and a systemd unit, and creates the `skillwiki` user and `/var/lib/skill-wiki-mcp`.
+The service is not started until you enable it, because the shipped config has placeholder token hashes.
+`apt purge` removes the config but keeps `/var/lib/skill-wiki-mcp`, so wiki data is never deleted by the package.
 
 ## Quick Start
 
@@ -56,7 +67,10 @@ go build -o skill-wiki-mcp.exe ./cmd/skill-wiki-mcp
 ### Build Release Packages
 ```bash
 VERSION=v0.4.0 ./scripts/package.sh
-# Outputs dist/skill-wiki-mcp-v0.4.0-linux-amd64.tar.gz and dist/skill-wiki-mcp-v0.4.0-windows-amd64.zip
+# Outputs to dist/: skill-wiki-mcp_0.4.0_amd64.deb (needs dpkg-deb),
+# skill-wiki-mcp-v0.4.0-linux-amd64.tar.gz and skill-wiki-mcp-v0.4.0-windows-amd64.zip
+# Smoke-test the .deb in a clean container:
+docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts/test-deb.sh:/t.sh:ro" ubuntu:26.04 bash -c 'bash /t.sh /dist/*.deb'
 ```
 
 See:
