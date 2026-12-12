@@ -31,9 +31,17 @@ if [ "$1" = "configure" ]; then
 	fi
 
 	if [ -z "$2" ]; then
-		echo "skill-wiki-mcp installed."
-		echo "  1. Edit $CONF_DIR/config.yaml (replace token_hash values)."
-		echo "  2. sudo systemctl enable --now skill-wiki-mcp"
+		cat <<EOM
+skill-wiki-mcp installed. The service is not started yet.
+  1. Create a token:  TOKEN=\$(openssl rand -hex 32); echo "\$TOKEN"
+                      printf '%s' "\$TOKEN" | sha256sum
+  2. sudoedit $CONF_DIR/config.yaml
+     - token_hash: the sha256sum output (delete token entries you do not use)
+     - server.listen_addr: change the port if 8080 is already in use
+  3. sudo systemctl enable --now skill-wiki-mcp
+     systemctl status skill-wiki-mcp   (shows "setup:" steps if something is wrong)
+Full steps: /usr/share/skill-wiki-mcp/docs/SETUP.md
+EOM
 	fi
 fi
 

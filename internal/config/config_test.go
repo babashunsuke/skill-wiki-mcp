@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +44,19 @@ func TestLoadRejectsInvalidListenAddr(t *testing.T) {
 		if _, err := LoadWithOverrides("", Overrides{ListenAddr: addr}); err != nil {
 			t.Errorf("listen addr %q: unexpected error %v", addr, err)
 		}
+	}
+}
+
+func TestTokenHashMustBeSHA256(t *testing.T) {
+	for _, h := range []string{"REPLACE_WITH_SHA256_HEX", "abc", strings.Repeat("zz", 32)} {
+		c := Config{Server: ServerConfig{ListenAddr: "127.0.0.1:1", DataDir: t.TempDir()}, Auth: AuthConfig{Tokens: []TokenConfig{{ID: "a", Role: "admin", TokenHash: h}}}}
+		err := c.normalizeAndValidate()
+		if !errors.Is(err, ErrTokenHash) {
+			t.Fatalf("%q: want ErrTokenHash, got %v", h, err)
+		}
+	}
+	c := Config{Server: ServerConfig{ListenAddr: "127.0.0.1:1", DataDir: t.TempDir()}, Auth: AuthConfig{Tokens: []TokenConfig{{ID: "a", Role: "admin", TokenHash: " " + strings.Repeat("AB", 32) + " "}}}}
+	if err := c.normalizeAndValidate(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -38,6 +38,8 @@ sudo systemctl enable --now skill-wiki-mcp
 ```
 The package installs `/usr/bin/skill-wiki-mcp` and a systemd unit, and creates the `skillwiki` user and `/var/lib/skill-wiki-mcp`.
 The service is not started until you enable it, because the shipped config has placeholder token hashes.
+Step-by-step setup: `/usr/share/skill-wiki-mcp/docs/SETUP.md` ([docs/SETUP.md](docs/SETUP.md)), also shown as `Docs:` in `systemctl status skill-wiki-mcp`.
+If startup fails because of a setup mistake (placeholder `token_hash`, port already in use, missing config), the service stops with exit status 78 instead of restarting, and `systemctl status` ends with `setup:` lines that tell you what to fix.
 `apt purge` removes the config but keeps `/var/lib/skill-wiki-mcp`, so wiki data is never deleted by the package.
 
 ## Quick Start
