@@ -526,3 +526,74 @@ func TestCreateAndUpdateEntity(t *testing.T) {
 		t.Fatalf("hidden entity should be not found: %v", err)
 	}
 }
+
+func TestEntityEditReviewFixes(t *testing.T) {
+	st, ctx := openGraphStore(t)
+	acl := aclFor("default")
+	str := func(s string) *string { return &s }
+	db := st.DB()
+
+	// Pre-existing range violations do not block a class change.
+	c, err := st.CreateEntity(ctx, "default", store.EntityRef{Label: "Bad link", Class: "swo:Software"}, "agent", acl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.ProposeFacts(ctx, "default", []store.FactInput{{Subject: store.EntityRef{ID: "default:skill/s-build"}, Predicate: "swo:uses", Object: &store.EntityRef{ID: c.Entity.ID}}}, "agent", acl)
+	if err != nil || res.Facts[0].Result != "created" {
+		t.Fatalf("propose: %+v %v", res, err)
+	}
+	// Simulate an entity that already violates the range (e.g. the ontology changed later).
+	if _, err := db.ExecContext(ctx, `UPDATE graph_entities SET class_id = 'swo:Failure' WHERE id = ?`, c.Entity.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateEntity(ctx, c.Entity.ID, store.EntityUpdate{Class: str("swo:Solution")}, "editor", acl); err != nil {
+		t.Fatalf("a change that keeps an existing violation should not be blocked by it: %v", err)
+	}
+	if u, err := st.UpdateEntity(ctx, c.Entity.ID, store.EntityUpdate{Class: str("swo:Software")}, "editor", acl); err != nil || u.Entity.Class != "swo:Software" {
+		t.Fatalf("a change that fixes the violation: %+v %v", u, err)
+	}
+	var ec *store.ErrEntityChange
+	if _, err := st.UpdateEntity(ctx, c.Entity.ID, store.EntityUpdate{Class: str("swo:Failure")}, "editor", acl); !errors.As(err, &ec) {
+		t.Fatalf("a newly introduced violation must still be refused: %v", err)
+	}
+
+	// CRLF descriptions compare equal to the stored LF text.
+	if _, err := st.UpdateEntity(ctx, c.Entity.ID, store.EntityUpdate{Description: str("a\nb")}, "editor", acl); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := st.UpdateEntity(ctx, c.Entity.ID, store.EntityUpdate{Description: str("a\r\nb\r\n")}, "editor", acl); u == nil || len(u.Changed) != 0 {
+		t.Fatalf("CRLF description recorded as a change: %+v", u)
+	}
+
+	// Sync advances updated_at only when a mirrored value changes, never backwards.
+	sys := "default:skill/s-build"
+	if _, err := st.SyncSystemGraph(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := st.UpdateEntity(ctx, sys, store.EntityUpdate{AddAliases: []string{"CI"}}, "editor", acl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := u.Entity.UpdatedAt
+	if _, err := st.SyncSystemGraph(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.GetEntity(ctx, sys, acl); !e.UpdatedAt.Equal(stamp) {
+		t.Fatalf("sync without changes moved updated_at: %v -> %v", stamp, e.UpdatedAt)
+	}
+	if _, err := st.UpdateEntity(ctx, sys, store.EntityUpdate{RemoveAliases: []string{"CI"}, IfUpdatedAt: &stamp}, "editor", acl); err != nil {
+		t.Fatalf("an up-to-date edit after a no-op sync should pass: %v", err)
+	}
+	e, _ := st.GetEntity(ctx, sys, acl)
+	stamp = e.UpdatedAt
+	time.Sleep(10 * time.Millisecond)
+	if _, err := db.ExecContext(ctx, `UPDATE skills SET name = 'Build pipeline v2' WHERE id = 's-build'`); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ = st.GetEntity(ctx, sys, acl); e.Label != "Build pipeline v2" || !e.UpdatedAt.After(stamp) {
+		t.Fatalf("a mirrored change should advance updated_at: %+v", e)
+	}
+	if _, err := st.UpdateEntity(ctx, sys, store.EntityUpdate{AddAliases: []string{"x"}, IfUpdatedAt: &stamp}, "editor", acl); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("an edit based on the pre-change entity must conflict: %v", err)
+	}
+}

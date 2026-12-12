@@ -130,6 +130,12 @@ func (s *Store) UpdateEntity(ctx context.Context, id string, u EntityUpdate, edi
 		return &v
 	}
 	u.Label, u.LabelJA, u.Class = trim(u.Label), trim(u.LabelJA), trim(u.Class)
+	if u.Description != nil {
+		// Browsers submit textarea newlines as CRLF; store LF so an unchanged
+		// description compares equal.
+		v := strings.TrimSpace(strings.ReplaceAll(*u.Description, "\r\n", "\n"))
+		u.Description = &v
+	}
 	if u.Label != nil && *u.Label == e.Label {
 		u.Label = nil
 	}
@@ -271,7 +277,9 @@ func (s *Store) UpdateEntity(ctx context.Context, id string, u EntityUpdate, edi
 }
 
 // classChangeIssuesTx validates the explicit (proposed or approved) facts
-// about e as if e had class newClass, and returns the errors.
+// about e with its current class and with newClass, and returns only the
+// domain/range errors that newClass introduces. Violations that already
+// exist (e.g. after the ontology narrowed a range) do not block the change.
 func classChangeIssuesTx(ctx context.Context, tx *sql.Tx, schema *ontology.Schema, e *GraphEntity, newClass string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, subject_id, predicate_id, COALESCE(object_id, ''), object_literal IS NOT NULL, status FROM graph_facts
 		WHERE (subject_id = ? OR object_id = ?) AND inferred = 0 AND status IN ('proposed','approved')`, e.ID, e.ID)
@@ -305,19 +313,20 @@ func classChangeIssuesTx(ctx context.Context, tx *sql.Tx, schema *ontology.Schem
 			}
 			return nil, err
 		}
-		if id == e.ID {
-			class = newClass
-		}
 		ents[id] = ontology.Entity{ID: id, Class: class, Label: label, Status: status}
 	}
+	// Key without the message: it names the class, which is what changes.
+	key := func(is ontology.Issue) string { return is.FactID + "\x00" + is.Code + "\x00" + is.EntityID }
+	before := map[string]bool{}
+	for _, is := range ontology.ValidateFacts(schema, ents, facts) {
+		before[key(is)] = true
+	}
+	cur := ents[e.ID]
+	cur.Class = newClass
+	ents[e.ID] = cur
 	var out []string
 	for _, is := range ontology.ValidateFacts(schema, ents, facts) {
-		if is.Severity != "error" {
-			continue
-		}
-		// Only report problems the class change causes (domain / range), not
-		// unrelated pre-existing issues of the facts.
-		if is.Code != "domain_violation" && is.Code != "range_violation" {
+		if is.Severity != "error" || (is.Code != "domain_violation" && is.Code != "range_violation") || before[key(is)] {
 			continue
 		}
 		msg := fmt.Sprintf("fact %s: %s", is.FactID, is.Message)
