@@ -81,6 +81,13 @@ func run(logger *slog.Logger, args []string) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	// Validate auth before touching the data directory, so a bad config
+	// fails without creating files (possibly as the wrong user).
+	authenticator, err := auth.NewAuthenticator(cfg.Auth)
+	if err != nil {
+		return fmt.Errorf("initialize authenticator: %w", err)
+	}
+
 	st, err := store.Open(cfg.DBPath())
 	if err != nil {
 		return fmt.Errorf("open sqlite store: %w", err)
@@ -98,11 +105,6 @@ func run(logger *slog.Logger, args []string) error {
 	repo, err := storage.NewRepo(cfg.RepoDir(), cfg.Server.GitEnabled, cfg.Server.GitAuthorName, cfg.Server.GitAuthorEmail)
 	if err != nil {
 		return fmt.Errorf("initialize storage repo: %w", err)
-	}
-
-	authenticator, err := auth.NewAuthenticator(cfg.Auth)
-	if err != nil {
-		return fmt.Errorf("initialize authenticator: %w", err)
 	}
 
 	srv, err := mcpserver.New(cfg, st, repo)

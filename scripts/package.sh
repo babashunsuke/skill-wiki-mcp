@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Build and package skill-wiki-mcp for Linux (amd64) and Windows (amd64).
+# Linux also gets a .deb for Ubuntu 24.04 / 26.04 (requires dpkg-deb).
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -44,6 +45,7 @@ package_target() {
   if [ "$goos" = "linux" ]; then
     cp deploy/install.sh deploy/skill-wiki-mcp.service "$stage/deploy/"
     tar -C "$DIST_DIR" -czf "$DIST_DIR/${pkg_name}.tar.gz" "$pkg_name"
+    "$ROOT_DIR/scripts/build-deb.sh" "$stage/skill-wiki-mcp" "$goarch" "$VERSION" "$DIST_DIR" "$NOTICES_FILE"
   else
     cp deploy/start-windows.ps1 "$stage/deploy/"
     (cd "$DIST_DIR" && zip -qr "${pkg_name}.zip" "$pkg_name")
@@ -56,7 +58,7 @@ package_target linux amd64 ""
 package_target windows amd64 ".exe"
 
 rm -f "$NOTICES_FILE"
-(cd "$DIST_DIR" && sha256sum *.tar.gz *.zip > checksums.txt)
+(cd "$DIST_DIR" && sha256sum *.tar.gz *.zip *.deb > checksums.txt)
 
 echo "Created packages in $DIST_DIR:"
 ls -lh "$DIST_DIR"

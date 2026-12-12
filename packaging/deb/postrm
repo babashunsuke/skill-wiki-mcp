@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+# Data in /var/lib/skill-wiki-mcp and the skillwiki user are kept on purge
+# so that wiki content is never deleted by a package operation.
+if [ "$1" = "purge" ]; then
+	rmdir /etc/skill-wiki-mcp 2>/dev/null || true
+fi
+
+exit 0
