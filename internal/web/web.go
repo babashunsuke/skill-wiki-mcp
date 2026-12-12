@@ -56,6 +56,11 @@ func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManag
 	template.Must(tmpl.New("policies").Parse(policiesHTML))
 	template.Must(tmpl.New("experiences").Parse(experiencesHTML))
 	template.Must(tmpl.New("ingests").Parse(ingestsHTML))
+	template.Must(tmpl.New("ontology").Parse(ontologyHTML))
+	template.Must(tmpl.New("graph").Parse(graphHTML))
+	template.Must(tmpl.New("graph_entity").Parse(graphEntityHTML))
+	template.Must(tmpl.New("graph_fact").Parse(graphFactHTML))
+	template.Must(tmpl.New("graph_review").Parse(graphReviewHTML))
 
 	return &Handler{
 		store:     st,
@@ -82,6 +87,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/ui/audit", wrap(http.HandlerFunc(h.handleAudit)))
 	h.registerMaintenanceRoutes(mux, wrap)
 	h.registerKnowledgeRoutes(mux, wrap)
+	h.registerGraphRoutes(mux, wrap)
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -535,6 +541,8 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
     <a href="/ui">Dashboard</a>
     <a href="/ui/skills">Skills</a>
     <a href="/ui/domains">Domains</a>
+    <a href="/ui/ontology">Ontology</a>
+    <a href="/ui/graph">Graph</a>
     <a href="/ui/policies">Policies</a>
     <a href="/ui/wiki">Wiki</a>
     <a href="/ui/ingests">Ingests</a>
@@ -558,6 +566,11 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
   {{else if eq .Page "policies"}}{{template "policies" .}}
   {{else if eq .Page "experiences"}}{{template "experiences" .}}
   {{else if eq .Page "ingests"}}{{template "ingests" .}}
+  {{else if eq .Page "ontology"}}{{template "ontology" .}}
+  {{else if eq .Page "graph"}}{{template "graph" .}}
+  {{else if eq .Page "graph_entity"}}{{template "graph_entity" .}}
+  {{else if eq .Page "graph_fact"}}{{template "graph_fact" .}}
+  {{else if eq .Page "graph_review"}}{{template "graph_review" .}}
   {{end}}
 </body>
 </html>{{end}}`
@@ -642,6 +655,7 @@ const skillsHTML = `{{define "skills"}}
 
 const skillDetailHTML = `{{define "skill_detail"}}
 <h1>{{.Skill.Workspace}} / {{.Skill.Project}} / {{.Skill.Name}}</h1>
+<p><a href="/ui/graph/entity?id={{.Skill.Workspace}}:skill/{{.Skill.ID}}">Knowledge graph</a></p>
 <p>{{.Skill.Description}}</p>
 <ul>
   <li>Skill ID: <code>{{.Skill.ID}}</code></li>
@@ -727,6 +741,7 @@ const wikiListHTML = `{{define "wiki_list"}}
 
 const wikiDetailHTML = `{{define "wiki_detail"}}
 <h1>{{.Article.Title}}</h1>
+<p><a href="/ui/graph/entity?id={{.Article.Workspace}}:wiki/{{.Article.Slug}}">Knowledge graph</a></p>
 <p>Workspace: {{.Article.Workspace}} | Category: {{.Article.Category}} | Domains: {{range .Article.Domains}}<span class="badge">{{.}}</span> {{end}}| Status: <span class="badge">{{.Article.Status}}</span> | Revision: {{.Article.Revision}}</p>
 <h2>Content</h2>
 <pre>{{.Content}}</pre>

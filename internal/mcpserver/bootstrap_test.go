@@ -57,7 +57,7 @@ func TestBootstrapSkillsSyncAndServe(t *testing.T) {
 		}
 	}
 	list, err := st.ListSkills(ctx, store.SkillFilter{Project: mcpserver.BootstrapProject})
-	if err != nil || len(list) != 6 {
-		t.Fatalf("expected 6 bootstrap skills, got %d (%v)", len(list), err)
+	if err != nil || len(list) != 11 {
+		t.Fatalf("expected 11 bootstrap skills, got %d (%v)", len(list), err)
 	}
 }

@@ -41,7 +41,8 @@ package_target() {
   cp -r deploy/mcp-clients/* "$stage/deploy/mcp-clients/"
   # Ship only tracked docs, never local untracked notes.
   git ls-files -z docs | xargs -0 cp --parents -t "$stage/"
-  cp -r bootstrap-skills/skill-wiki-* "$stage/bootstrap-skills/"
+  # Every bootstrap skill directory (the Go embed file is not needed at runtime).
+  for d in bootstrap-skills/*/; do cp -r "$d" "$stage/bootstrap-skills/"; done
 
   if [ "$goos" = "linux" ]; then
     cp deploy/install.sh deploy/skill-wiki-mcp.service "$stage/deploy/"

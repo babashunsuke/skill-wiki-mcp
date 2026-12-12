@@ -18,6 +18,8 @@ const DefaultWorkspace = "default"
 type Domain struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
+	LabelEN     string    `json:"label_en,omitempty"` // skos:prefLabel@en (name is used when empty)
+	LabelJA     string    `json:"label_ja,omitempty"` // skos:prefLabel@ja
 	ParentID    string    `json:"parent_id,omitempty"`
 	Description string    `json:"description,omitempty"`
 	Aliases     []string  `json:"aliases,omitempty"`
@@ -251,7 +253,7 @@ func (s *Store) ListDomains(ctx context.Context, acl *ACL) ([]Domain, error) {
 		countSQL += " AND " + cond
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT d.id, d.name, COALESCE(d.parent_id, ''), d.description, d.created_at, d.updated_at, (`+countSQL+`)
+		SELECT d.id, d.name, d.label_en, d.label_ja, COALESCE(d.parent_id, ''), d.description, d.created_at, d.updated_at, (`+countSQL+`)
 		FROM domains d ORDER BY COALESCE(d.parent_id, d.id), d.parent_id IS NOT NULL, d.id`, cargs...)
 	if err != nil {
 		return nil, err
@@ -259,7 +261,7 @@ func (s *Store) ListDomains(ctx context.Context, acl *ACL) ([]Domain, error) {
 	var out []Domain
 	for rows.Next() {
 		var d Domain
-		if err := rows.Scan(&d.ID, &d.Name, &d.ParentID, &d.Description, &d.CreatedAt, &d.UpdatedAt, &d.SkillCount); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.LabelEN, &d.LabelJA, &d.ParentID, &d.Description, &d.CreatedAt, &d.UpdatedAt, &d.SkillCount); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -354,6 +356,8 @@ type DomainInput struct {
 	Name        string
 	ParentID    *string // nil = unchanged; "" = make top-level
 	Description *string
+	LabelEN     *string  // skos:prefLabel@en; nil = unchanged
+	LabelJA     *string  // skos:prefLabel@ja; nil = unchanged
 	Aliases     []string // replaces the alias list when non-nil
 	Related     []string // replaces related domains when non-nil
 }
@@ -425,6 +429,16 @@ func (s *Store) UpdateDomain(ctx context.Context, in DomainInput) (*Domain, erro
 }
 
 func applyDomainInputTx(ctx context.Context, tx *sql.Tx, id string, in DomainInput) error {
+	if in.LabelEN != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE domains SET label_en = ? WHERE id = ?`, strings.TrimSpace(*in.LabelEN), id); err != nil {
+			return err
+		}
+	}
+	if in.LabelJA != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE domains SET label_ja = ? WHERE id = ?`, strings.TrimSpace(*in.LabelJA), id); err != nil {
+			return err
+		}
+	}
 	if in.ParentID != nil {
 		parent := strings.ToLower(strings.TrimSpace(*in.ParentID))
 		if parent == "" {

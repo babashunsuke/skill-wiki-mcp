@@ -19,7 +19,13 @@ var EmbeddingsSQL string
 //go:embed 003_knowledge.sql
 var KnowledgeSQL string
 
+// OntologySQL contains migration 004: ontology schema, SKOS labels for
+// domains, and the per-workspace knowledge graph.
+//
+//go:embed 004_ontology.sql
+var OntologySQL string
+
 // All returns every migration in order. Pass it to store.Migrate.
 func All() []string {
-	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL}
+	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL, OntologySQL}
 }

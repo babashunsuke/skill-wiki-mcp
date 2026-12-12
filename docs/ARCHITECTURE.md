@@ -32,6 +32,8 @@ AI エージェント (Claude Code / Codex / Hermes / Pi / Kiro ...)
 | Published Skills | Git `published/skills/...`、`skills.published_version` | `skill_publish`（publisher）。Agent Skills 形式を検証 |
 | Policies / Prerequisites | `skill_type = policy / prerequisite` の Skill | `skill_review`（reviewer）で承認されたものだけが有効 |
 | Experiences | `experiences`, `experiences_fts` | `experience_register` は unverified。reviewer が検証 |
+| Ontology | `onto_classes`, `onto_properties`, `onto_versions` | `ontology_propose` → `ontology_review` → `ontology_publish` |
+| Knowledge Graph | `graph_entities`, `graph_facts` | 既存データから自動生成（システムグラフ）＋ `graph_propose_facts` → `graph_review_facts`。推論結果は根拠付き |
 
 **正本の方針:** ファイル内容（SKILL.md、関連ファイル、Wiki 本文）の正本は Git です。管理用メタデータ（Workspace、ドメイン、種別、承認、関連、コンテキスト、経験）の正本は SQLite です。SKILL.md は書き換えないので、標準 Agent Skills との互換が保たれます。
 
@@ -80,12 +82,18 @@ go-sdk v1.9.1 は Skills Extension に対応していません。未知のメソ
 
 ## 8. Bootstrap Skills
 
-`bootstrap-skills/` の6つの SKILL.md はバイナリに埋め込まれています。
+`bootstrap-skills/` の11の SKILL.md はバイナリに埋め込まれています（オントロジー関連の5件を含む）。
 
 - `skill-wiki-mcp bootstrap-skills -dir .claude/skills` でローカルに展開できます（MCP 接続前に使えるので循環依存がありません）。
 - サーバー起動時に `default` Workspace の `skill-wiki` プロジェクトへ登録・公開されます。内容が変わったときだけ新バージョンになります（`server.disable_bootstrap_skills: true` で無効化）。
 
-## 9. 主なパッケージ
+## 9. Ontology と Knowledge Graph
+
+- オントロジー（RDFS クラス・プロパティ、SKOS ドメイン）とグラフ（S-P-O と来歴）を SQLite に持ちます。詳細は [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) と [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md)。
+- `context_resolve` はグラフで関連する Skill・記事・互換性を経路と理由付きで加えます。方針・事前準備の判定には使いません。
+- ストレージは `store.GraphBackend`、推論は `ontology.Reasoner` で抽象化しています。
+
+## 10. 主なパッケージ
 
 | パッケージ | 役割 |
 |---|---|
@@ -96,7 +104,9 @@ go-sdk v1.9.1 は Skills Extension に対応していません。未知のメソ
 | `internal/storage` | Git リポジトリへのファイル保存 |
 | `internal/ingest` | Wiki 化セッション（ステージング → 一括確定） |
 | `internal/skillmd` | SKILL.md の frontmatter 解析と Agent Skills 形式の検証 |
-| `internal/mcpserver` | MCP Tools、Resources、Skills Extension、Bootstrap 同期 |
+| `internal/rdf` | RDF の項とトリプル、Turtle の読み書き（サブセット） |
+| `internal/ontology` | スキーマのモデル、推論（OWL 2 RL 規則のサブセット）、検証。ストレージ非依存 |
+| `internal/mcpserver` | MCP Tools、Resources、Skills Extension、Bootstrap 同期、Semantic Context |
 | `internal/web` | Web UI |
 | `bootstrap-skills` | 埋め込み Bootstrap Skills |
-| `migrations` | スキーマ（001 初期、002 Embedding、003 知識モデル） |
+| `migrations` | スキーマ（001 初期、002 Embedding、003 知識モデル、004 オントロジーとグラフ） |

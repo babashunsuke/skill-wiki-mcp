@@ -67,6 +67,8 @@ type DomainWriteInput struct {
 	Description *string  `json:"description,omitempty" jsonschema:"Description"`
 	Aliases     []string `json:"aliases,omitempty" jsonschema:"Alternative names (replaces the list)"`
 	Related     []string `json:"related,omitempty" jsonschema:"Related domain IDs (replaces the list)"`
+	LabelEN     *string  `json:"label_en,omitempty" jsonschema:"English preferred label (skos:prefLabel@en)"`
+	LabelJA     *string  `json:"label_ja,omitempty" jsonschema:"Japanese preferred label (skos:prefLabel@ja)"`
 }
 
 type DomainWriteOutput struct {
@@ -337,7 +339,7 @@ func (s *Server) handleDomainCreate(ctx context.Context, _ *mcp.CallToolRequest,
 	if err != nil {
 		return nil, DomainWriteOutput{}, err
 	}
-	d, err := s.store.CreateDomain(ctx, store.DomainInput{ID: in.ID, Name: in.Name, ParentID: in.ParentID, Description: in.Description, Aliases: in.Aliases, Related: in.Related})
+	d, err := s.store.CreateDomain(ctx, store.DomainInput{ID: in.ID, Name: in.Name, ParentID: in.ParentID, Description: in.Description, Aliases: in.Aliases, Related: in.Related, LabelEN: in.LabelEN, LabelJA: in.LabelJA})
 	if err != nil {
 		return nil, DomainWriteOutput{}, err
 	}
@@ -350,7 +352,7 @@ func (s *Server) handleDomainUpdate(ctx context.Context, _ *mcp.CallToolRequest,
 	if err != nil {
 		return nil, DomainWriteOutput{}, err
 	}
-	d, err := s.store.UpdateDomain(ctx, store.DomainInput{ID: in.ID, Name: in.Name, ParentID: in.ParentID, Description: in.Description, Aliases: in.Aliases, Related: in.Related})
+	d, err := s.store.UpdateDomain(ctx, store.DomainInput{ID: in.ID, Name: in.Name, ParentID: in.ParentID, Description: in.Description, Aliases: in.Aliases, Related: in.Related, LabelEN: in.LabelEN, LabelJA: in.LabelJA})
 	if err != nil {
 		return nil, DomainWriteOutput{}, err
 	}

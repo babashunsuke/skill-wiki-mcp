@@ -1,6 +1,6 @@
 # MCP_TOOLS
 
-全49ツール。**`tools/list` にはトークンの最大ロールで使えるツールだけが出ます。** reader は読み取り系の30ツールだけを見ます。各ツールは呼び出し時にも、対象の Workspace / Project に対する権限を検査します。
+全68ツール。**`tools/list` にはトークンの最大ロールで使えるツールだけが出ます。** reader は読み取り系の40ツールだけを見ます。各ツールは呼び出し時にも、対象の Workspace / Project に対する権限を検査します。
 
 ロール: `reader`(=`readonly`) < `contributor` < `editor` < `reviewer` < `publisher` < `admin`
 
@@ -89,6 +89,44 @@
 | `experience_search` | reader | 自然文検索。状態、種類、ドメイン、Skill で絞り込み |
 | `experience_get` | reader | 1件取得（unverified なら注意文付き） |
 | `experience_review` | reviewer | `verified` / `rejected` / `incorporated` |
+
+## Ontology（スキーマ）
+
+スキーマは全 Workspace 共通です。スキーマ変更のレビューと公開には `*` Workspace の権限が必要です。詳細は [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md)。
+
+| ツール | ロール | 説明 |
+|---|---|---|
+| `ontology_get_schema` | reader | クラス・プロパティ・版。`format: turtle`、`include_domains`（SKOS） |
+| `ontology_list_classes` | reader | クラスと祖先・子。`parent`、`query`（日本語・英語） |
+| `ontology_list_properties` | reader | domain / range、対称・推移など。`for_class` で主語に使えるものだけ |
+| `ontology_list_proposals` | reader | 提案一覧（個体の提案は見える Workspace のものだけ） |
+| `ontology_validate` | reader | スキーマ、提案の下書き、`term` の影響分析、`workspace` の事実の検証と重複候補 |
+| `ontology_propose` | contributor | `add_class` / `update_class` / `deprecate_class` / `add_property` / `update_property` / `deprecate_property` / `merge_entities` / `add_synonym`。スキーマ変更は `rationale` 必須 |
+| `ontology_review` | reviewer | 承認・却下。自分の提案は不可（admin を除く）。スキーマ承認は下書き |
+| `ontology_publish` | publisher | 承認済みスキーマ変更を新しい版として公開（移行を含む）。`dry_run`、`rollback_to` |
+
+## Knowledge Graph
+
+読み取りはすべて呼び出し元に見える範囲だけで計算します。関係は参考情報で、認可には使いません。詳細は [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md)。
+
+| ツール | ロール | 説明 |
+|---|---|---|
+| `graph_search` | reader | 名前・同義語・説明でエンティティを検索。`classes`（サブクラスを含む） |
+| `graph_get_entity` | reader | エンティティと入出力の事実（状態、検証、出典、条件） |
+| `graph_get_neighbors` | reader | 近傍（深さ 1〜4、件数上限、循環に強い） |
+| `graph_find_path` | reader | 2 エンティティ間の最短経路 |
+| `graph_query` | reader | トリプルパターン（BGP）。SPARQL ではない |
+| `graph_explain` | reader | 事実の来歴、推論結果なら規則と前提の導出木 |
+| `graph_export` | reader | Workspace のグラフを Turtle で出力（来歴は PROV-O） |
+| `graph_propose_facts` | contributor | 事実を提案。エンティティを再利用、違反は理由付きで拒否、重複は既存を返す |
+| `graph_import` | contributor | Turtle を提案として取り込み |
+| `graph_review_facts` | reviewer | 事実・エンティティの承認・却下・撤回。推論を再計算 |
+| `graph_sync` | editor | 既存データからシステムグラフを再構築 |
+
+既存ツールの拡張（すべて省略可能な入力の追加）:
+- `context_resolve`: `graph`（既定 true）、`graph_depth`。出力に `graph`（一致エンティティ、関連と経路・理由・出典、互換性）
+- `skill_search` / `wiki_search`: `expand_graph`。出力に `graph_related`
+- `domain_create` / `domain_update`: `label_en`、`label_ja`（SKOS prefLabel）
 
 ## サーバー管理
 
