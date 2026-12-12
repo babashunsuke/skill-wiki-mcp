@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 )
@@ -91,14 +90,60 @@ func (s *Store) Migrate(ctx context.Context, migrationSQLs ...string) error {
 	return nil
 }
 
+// Skill types. policy and prerequisite are resolved differently
+// from ordinary knowledge: they are not limited by domain selection or max_results.
+const (
+	TypeKnowledge       = "knowledge"
+	TypeProcedure       = "procedure"
+	TypeBestPractice    = "best-practice"
+	TypeTroubleshooting = "troubleshooting"
+	TypeWorkflow        = "workflow"
+	TypePolicy          = "policy"
+	TypePrerequisite    = "prerequisite"
+	TypeToolUsage       = "tool-usage"
+	TypeLessonLearned   = "lesson-learned"
+)
+
+// SkillTypes lists every valid skill type.
+var SkillTypes = []string{
+	TypeKnowledge, TypeProcedure, TypeBestPractice, TypeTroubleshooting, TypeWorkflow,
+	TypePolicy, TypePrerequisite, TypeToolUsage, TypeLessonLearned,
+}
+
+// ValidSkillType reports whether t is a known skill type.
+func ValidSkillType(t string) bool {
+	for _, v := range SkillTypes {
+		if v == t {
+			return true
+		}
+	}
+	return false
+}
+
+// AppliesTo holds the conditions under which a skill (typically a policy or
+// prerequisite) applies. Empty lists mean "no restriction on this axis".
+type AppliesTo struct {
+	Projects []string `json:"projects,omitempty"`
+	Domains  []string `json:"domains,omitempty"`
+	Keywords []string `json:"keywords,omitempty"`
+	Agents   []string `json:"agents,omitempty"`
+}
+
+// IsEmpty reports whether no condition is set.
+func (a AppliesTo) IsEmpty() bool {
+	return len(a.Projects) == 0 && len(a.Domains) == 0 && len(a.Keywords) == 0 && len(a.Agents) == 0
+}
+
 // Skill represents the logical skill entity.
 type Skill struct {
 	ID            string    `json:"skill_id"`
+	Workspace     string    `json:"workspace"`
 	Project       string    `json:"project"`
 	Name          string    `json:"name"`
 	Slug          string    `json:"slug"`
 	Category      string    `json:"category"`
 	Description   string    `json:"description"`
+	SkillType     string    `json:"type"`
 	SourceAgent   string    `json:"source_agent"`
 	SourcePath    string    `json:"source_path"`
 	OriginType    string    `json:"origin_type"`
@@ -107,6 +152,35 @@ type Skill struct {
 	Revision      int       `json:"revision"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+
+	Priority       int        `json:"priority,omitempty"`
+	Required       bool       `json:"required,omitempty"`
+	AppliesTo      AppliesTo  `json:"applies_to,omitzero"`
+	RequiredEnv    []string   `json:"required_env,omitempty"`
+	EffectiveAt    *time.Time `json:"effective_at,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	ApprovalStatus string     `json:"approval_status,omitempty"`
+	ApprovedBy     string     `json:"approved_by,omitempty"`
+	ApprovedAt     *time.Time `json:"approved_at,omitempty"`
+	// PublishedVersion is the version served via the Skills Extension.
+	PublishedVersion string `json:"published_version,omitempty"`
+}
+
+// skillColumns is the column list read by scanSkill. Use with an optional table prefix.
+func skillColumns(prefix string) string {
+	cols := []string{
+		"id", "workspace", "project", "name", "slug", "category", "description", "skill_type",
+		"source_agent", "source_path", "origin_type", "publish_status", "active_version",
+		"revision", "created_at", "updated_at", "priority", "required", "applies_to_json",
+		"required_env_json", "effective_at", "expires_at", "approval_status", "approved_by", "approved_at",
+		"published_version",
+	}
+	if prefix != "" {
+		for i := range cols {
+			cols[i] = prefix + "." + cols[i]
+		}
+	}
+	return strings.Join(cols, ", ")
 }
 
 // SkillVersion represents an immutable version snapshot of a skill.
@@ -147,7 +221,11 @@ type SkillSearchResult struct {
 	Skill         Skill            `json:"skill"`
 	RequiredTools []string         `json:"required_tools"`
 	Tags          []string         `json:"tags"`
+	Domains       []string         `json:"domains,omitempty"`
 	RelatedWiki   []RelatedWikiRef `json:"related_wiki,omitempty"`
+	// Score and MatchedTerms are set for multi-term (natural-language) queries.
+	Score        float64  `json:"score,omitempty"`
+	MatchedTerms []string `json:"matched_terms,omitempty"`
 }
 
 // RegisterSkillParams contains all records needed to persist a newly registered skill.
@@ -155,6 +233,8 @@ type RegisterSkillParams struct {
 	Skill   Skill
 	Version SkillVersion
 	Files   []SkillFile
+	// Domains are domain IDs (slugs); unknown IDs are created.
+	Domains []string
 }
 
 // RegisterSkill inserts a new skill, its initial version, files, and FTS5 index entry atomically.
@@ -165,17 +245,36 @@ func (s *Store) RegisterSkill(ctx context.Context, params RegisterSkillParams) e
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	sk := params.Skill
+	if sk.Workspace == "" {
+		sk.Workspace = DefaultWorkspace
+	}
+	if sk.SkillType == "" {
+		sk.SkillType = TypeKnowledge
+	}
+	if sk.ApprovalStatus == "" {
+		sk.ApprovalStatus = "none"
+	}
+	if err := ensureProjectTx(ctx, tx, sk.Project, sk.Workspace); err != nil {
+		return err
+	}
+	appliesJSON, _ := json.Marshal(sk.AppliesTo)
+	envJSON, _ := json.Marshal(nonNilSlice(sk.RequiredEnv))
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO skills (
-			id, project, name, slug, category, description,
+			id, workspace, project, name, slug, category, description, skill_type,
 			source_agent, source_path, origin_type, publish_status,
-			active_version, revision, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		params.Skill.ID, params.Skill.Project, params.Skill.Name, params.Skill.Slug,
-		params.Skill.Category, params.Skill.Description, params.Skill.SourceAgent,
-		params.Skill.SourcePath, params.Skill.OriginType, params.Skill.PublishStatus,
-		params.Skill.ActiveVersion, params.Skill.Revision,
-		params.Skill.CreatedAt.UTC(), params.Skill.UpdatedAt.UTC(),
+			active_version, revision, created_at, updated_at,
+			priority, required, applies_to_json, required_env_json,
+			effective_at, expires_at, approval_status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sk.ID, sk.Workspace, sk.Project, sk.Name, sk.Slug,
+		sk.Category, sk.Description, sk.SkillType, sk.SourceAgent,
+		sk.SourcePath, sk.OriginType, sk.PublishStatus,
+		sk.ActiveVersion, sk.Revision,
+		sk.CreatedAt.UTC(), sk.UpdatedAt.UTC(),
+		sk.Priority, boolInt(sk.Required), string(appliesJSON), string(envJSON),
+		sk.EffectiveAt, sk.ExpiresAt, sk.ApprovalStatus,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
@@ -213,7 +312,10 @@ func (s *Store) RegisterSkill(ctx context.Context, params RegisterSkillParams) e
 		}
 	}
 
-	if err := upsertSkillFTS(ctx, tx, params.Skill, params.Version); err != nil {
+	if err := setSkillDomainsTx(ctx, tx, sk.ID, params.Domains); err != nil {
+		return err
+	}
+	if err := upsertSkillFTS(ctx, tx, sk, params.Version); err != nil {
 		return err
 	}
 
@@ -239,8 +341,7 @@ func upsertSkillFTS(ctx context.Context, tx *sql.Tx, sk Skill, ver SkillVersion)
 // GetSkillByProjectAndSlug looks up a skill by project and slug.
 func (s *Store) GetSkillByProjectAndSlug(ctx context.Context, project, slug string) (*Skill, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, project, name, slug, category, description, source_agent, source_path,
-		       origin_type, publish_status, active_version, revision, created_at, updated_at
+		SELECT `+skillColumns("")+`
 		FROM skills WHERE project = ? AND slug = ?`, project, slug)
 	return scanSkill(row)
 }
@@ -248,8 +349,7 @@ func (s *Store) GetSkillByProjectAndSlug(ctx context.Context, project, slug stri
 // GetSkillByID looks up a skill by its ID.
 func (s *Store) GetSkillByID(ctx context.Context, skillID string) (*Skill, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, project, name, slug, category, description, source_agent, source_path,
-		       origin_type, publish_status, active_version, revision, created_at, updated_at
+		SELECT `+skillColumns("")+`
 		FROM skills WHERE id = ?`, skillID)
 	return scanSkill(row)
 }
@@ -302,189 +402,6 @@ func (s *Store) GetSkillVersion(ctx context.Context, skillID, version string) (*
 	return &ver, files, rows.Err()
 }
 
-// ListSkillsFilter filters skill_list results.
-type ListSkillsFilter struct {
-	Project         string
-	Category        string
-	PublishStatus   string
-	AllowedProjects []string // nil or ["*"] means unrestricted
-	Limit           int
-	Offset          int
-}
-
-// ListSkills returns paginated skill metadata matching the filter.
-func (s *Store) ListSkills(ctx context.Context, f ListSkillsFilter) ([]Skill, error) {
-	if f.Limit <= 0 || f.Limit > 200 {
-		f.Limit = 50
-	}
-
-	var conds []string
-	var args []any
-	if f.Project != "" {
-		conds = append(conds, "project = ?")
-		args = append(args, f.Project)
-	}
-	if f.Category != "" {
-		conds = append(conds, "category = ?")
-		args = append(args, f.Category)
-	}
-	if f.PublishStatus != "" {
-		conds = append(conds, "publish_status = ?")
-		args = append(args, f.PublishStatus)
-	}
-	if projCond, projArgs := projectACLClause("project", f.AllowedProjects); projCond != "" {
-		conds = append(conds, projCond)
-		args = append(args, projArgs...)
-	}
-
-	query := `SELECT id, project, name, slug, category, description, source_agent, source_path,
-	                 origin_type, publish_status, active_version, revision, created_at, updated_at
-	          FROM skills`
-	if len(conds) > 0 {
-		query += " WHERE " + strings.Join(conds, " AND ")
-	}
-	query += " ORDER BY updated_at DESC LIMIT ? OFFSET ?"
-	args = append(args, f.Limit, f.Offset)
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var skills []Skill
-	for rows.Next() {
-		sk, err := scanSkill(rows)
-		if err != nil {
-			return nil, err
-		}
-		skills = append(skills, *sk)
-	}
-	return skills, rows.Err()
-}
-
-// SearchSkillsFilter defines parameters for skill_search.
-type SearchSkillsFilter struct {
-	Query           string
-	Project         string
-	Category        string
-	Tags            []string
-	RequiredTool    string
-	AllowedProjects []string
-	Limit           int
-}
-
-// SearchSkills performs FTS5 trigram search (with LIKE fallback for short <3-rune queries) plus structured filters.
-func (s *Store) SearchSkills(ctx context.Context, f SearchSkillsFilter) ([]SkillSearchResult, error) {
-	if f.Limit <= 0 || f.Limit > 100 {
-		f.Limit = 20
-	}
-
-	var conds []string
-	var args []any
-
-	q := strings.TrimSpace(f.Query)
-	useFTS := q != "" && utf8.RuneCountInString(q) >= 3
-
-	var baseQuery string
-	if useFTS {
-		// Quote the query as a literal phrase/trigram sequence to avoid FTS5 syntax errors on special chars.
-		ftsQuery := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
-		baseQuery = `
-			SELECT s.id, s.project, s.name, s.slug, s.category, s.description, s.source_agent, s.source_path,
-			       s.origin_type, s.publish_status, s.active_version, s.revision, s.created_at, s.updated_at,
-			       sv.required_tools_json, sv.tags_json
-			FROM skills_fts fts
-			JOIN skills s ON s.id = fts.skill_id
-			JOIN skill_versions sv ON sv.skill_id = s.id AND sv.version = s.active_version
-		`
-		conds = append(conds, "skills_fts MATCH ?")
-		args = append(args, ftsQuery)
-	} else {
-		baseQuery = `
-			SELECT s.id, s.project, s.name, s.slug, s.category, s.description, s.source_agent, s.source_path,
-			       s.origin_type, s.publish_status, s.active_version, s.revision, s.created_at, s.updated_at,
-			       sv.required_tools_json, sv.tags_json
-			FROM skills s
-			JOIN skill_versions sv ON sv.skill_id = s.id AND sv.version = s.active_version
-		`
-		if q != "" {
-			likePat := "%" + escapeLike(q) + "%"
-			conds = append(conds, "(s.name LIKE ? ESCAPE '\\' OR s.description LIKE ? ESCAPE '\\' OR s.category LIKE ? ESCAPE '\\' OR sv.tags_json LIKE ? ESCAPE '\\' OR sv.required_tools_json LIKE ? ESCAPE '\\' OR sv.skill_md_content LIKE ? ESCAPE '\\')")
-			args = append(args, likePat, likePat, likePat, likePat, likePat, likePat)
-		}
-	}
-
-	if f.Project != "" {
-		conds = append(conds, "s.project = ?")
-		args = append(args, f.Project)
-	}
-	if f.Category != "" {
-		conds = append(conds, "s.category = ?")
-		args = append(args, f.Category)
-	}
-	if f.RequiredTool != "" {
-		conds = append(conds, "EXISTS (SELECT 1 FROM json_each(sv.required_tools_json) WHERE value = ?)")
-		args = append(args, f.RequiredTool)
-	}
-	for _, tag := range f.Tags {
-		if tag != "" {
-			conds = append(conds, "EXISTS (SELECT 1 FROM json_each(sv.tags_json) WHERE value = ?)")
-			args = append(args, tag)
-		}
-	}
-	if projCond, projArgs := projectACLClause("s.project", f.AllowedProjects); projCond != "" {
-		conds = append(conds, projCond)
-		args = append(args, projArgs...)
-	}
-
-	if len(conds) > 0 {
-		baseQuery += " WHERE " + strings.Join(conds, " AND ")
-	}
-	if useFTS {
-		baseQuery += " ORDER BY bm25(skills_fts), s.updated_at DESC LIMIT ?"
-	} else {
-		baseQuery += " ORDER BY s.updated_at DESC LIMIT ?"
-	}
-	args = append(args, f.Limit)
-
-	rows, err := s.db.QueryContext(ctx, baseQuery, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var results []SkillSearchResult
-	for rows.Next() {
-		var r SkillSearchResult
-		var reqToolsJSON, tagsJSON string
-		err := rows.Scan(
-			&r.Skill.ID, &r.Skill.Project, &r.Skill.Name, &r.Skill.Slug, &r.Skill.Category,
-			&r.Skill.Description, &r.Skill.SourceAgent, &r.Skill.SourcePath,
-			&r.Skill.OriginType, &r.Skill.PublishStatus, &r.Skill.ActiveVersion,
-			&r.Skill.Revision, &r.Skill.CreatedAt, &r.Skill.UpdatedAt,
-			&reqToolsJSON, &tagsJSON,
-		)
-		if err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(reqToolsJSON), &r.RequiredTools)
-		_ = json.Unmarshal([]byte(tagsJSON), &r.Tags)
-		results = append(results, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	for i := range results {
-		refs, err := s.GetRelatedWikiForSkill(ctx, results[i].Skill.ID)
-		if err == nil {
-			results[i].RelatedWiki = refs
-		}
-	}
-	return results, nil
-}
-
 // GetRelatedWikiForSkill returns Wiki articles referencing the given skill ID.
 func (s *Store) GetRelatedWikiForSkill(ctx context.Context, skillID string) ([]RelatedWikiRef, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -515,13 +432,12 @@ type CategoryCount struct {
 	Count    int    `json:"count"`
 }
 
-// ListCategories returns skill counts grouped by category.
-func (s *Store) ListCategories(ctx context.Context, allowedProjects []string) ([]CategoryCount, error) {
+// ListCategories returns skill counts grouped by legacy category, limited to visible skills.
+func (s *Store) ListCategories(ctx context.Context, acl *ACL) ([]CategoryCount, error) {
 	query := `SELECT category, COUNT(*) FROM skills`
-	var args []any
-	if projCond, projArgs := projectACLClause("project", allowedProjects); projCond != "" {
-		query += " WHERE " + projCond
-		args = append(args, projArgs...)
+	cond, args := acl.clause("workspace", "project")
+	if cond != "" {
+		query += " WHERE " + cond
 	}
 	query += " GROUP BY category ORDER BY category"
 
@@ -542,21 +458,21 @@ func (s *Store) ListCategories(ctx context.Context, allowedProjects []string) ([
 	return out, rows.Err()
 }
 
-// ProjectCount holds a project name and skill count.
+// ProjectCount holds a project name, its workspace, and skill count.
 type ProjectCount struct {
-	Project string `json:"project"`
-	Count   int    `json:"count"`
+	Project   string `json:"project"`
+	Workspace string `json:"workspace"`
+	Count     int    `json:"count"`
 }
 
-// ListProjects returns registered projects and their skill counts.
-func (s *Store) ListProjects(ctx context.Context, allowedProjects []string) ([]ProjectCount, error) {
-	query := `SELECT project, COUNT(*) FROM skills`
-	var args []any
-	if projCond, projArgs := projectACLClause("project", allowedProjects); projCond != "" {
-		query += " WHERE " + projCond
-		args = append(args, projArgs...)
+// ListProjects returns visible projects and their skill counts.
+func (s *Store) ListProjects(ctx context.Context, acl *ACL) ([]ProjectCount, error) {
+	query := `SELECT p.name, p.workspace, (SELECT COUNT(*) FROM skills s WHERE s.project = p.name) FROM projects p`
+	cond, args := acl.clause("p.workspace", "p.name")
+	if cond != "" {
+		query += " WHERE " + cond
 	}
-	query += " GROUP BY project ORDER BY project"
+	query += " ORDER BY p.workspace, p.name"
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -567,7 +483,7 @@ func (s *Store) ListProjects(ctx context.Context, allowedProjects []string) ([]P
 	var out []ProjectCount
 	for rows.Next() {
 		var p ProjectCount
-		if err := rows.Scan(&p.Project, &p.Count); err != nil {
+		if err := rows.Scan(&p.Project, &p.Workspace, &p.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -584,21 +500,31 @@ type ServerCounts struct {
 	OpenConflictCount int `json:"open_conflict_count"`
 }
 
-// GetServerCounts returns aggregate counts across core tables.
-func (s *Store) GetServerCounts(ctx context.Context) (*ServerCounts, error) {
+// GetServerCounts returns aggregate counts limited to rows visible under acl
+// (nil = everything), so counts never reveal other workspaces' content.
+func (s *Store) GetServerCounts(ctx context.Context, acl *ACL) (*ServerCounts, error) {
 	var c ServerCounts
+	skillCond, skillArgs := acl.clause("s.workspace", "s.project")
+	wikiCond, wikiArgs := acl.clause("w.workspace", "")
+	if skillCond == "" {
+		skillCond = "1=1"
+	}
+	if wikiCond == "" {
+		wikiCond = "1=1"
+	}
 	queries := []struct {
 		sql  string
+		args []any
 		dest *int
 	}{
-		{`SELECT COUNT(*) FROM skills`, &c.SkillCount},
-		{`SELECT COUNT(*) FROM skill_versions`, &c.SkillVersionCount},
-		{`SELECT COUNT(*) FROM wiki_articles`, &c.WikiArticleCount},
-		{`SELECT COUNT(*) FROM ingest_sessions WHERE status = 'active'`, &c.ActiveIngestCount},
-		{`SELECT COUNT(*) FROM wiki_conflicts WHERE status = 'open'`, &c.OpenConflictCount},
+		{`SELECT COUNT(*) FROM skills s WHERE ` + skillCond, skillArgs, &c.SkillCount},
+		{`SELECT COUNT(*) FROM skill_versions v JOIN skills s ON s.id = v.skill_id WHERE ` + skillCond, skillArgs, &c.SkillVersionCount},
+		{`SELECT COUNT(*) FROM wiki_articles w WHERE ` + wikiCond, wikiArgs, &c.WikiArticleCount},
+		{`SELECT COUNT(*) FROM ingest_sessions WHERE status = 'active'`, nil, &c.ActiveIngestCount},
+		{`SELECT COUNT(*) FROM wiki_conflicts wc JOIN wiki_articles w ON w.id = wc.wiki_id WHERE wc.status = 'open' AND ` + wikiCond, wikiArgs, &c.OpenConflictCount},
 	}
 	for _, q := range queries {
-		if err := s.db.QueryRowContext(ctx, q.sql).Scan(q.dest); err != nil {
+		if err := s.db.QueryRowContext(ctx, q.sql, q.args...).Scan(q.dest); err != nil {
 			return nil, err
 		}
 	}
@@ -623,38 +549,47 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanSkill(row rowScanner) (*Skill, error) {
+func scanSkill(row rowScanner, extra ...any) (*Skill, error) {
 	var sk Skill
-	err := row.Scan(
-		&sk.ID, &sk.Project, &sk.Name, &sk.Slug, &sk.Category, &sk.Description,
+	var required int
+	var appliesJSON, envJSON string
+	var effectiveAt, expiresAt, approvedAt sql.NullTime
+	dest := []any{
+		&sk.ID, &sk.Workspace, &sk.Project, &sk.Name, &sk.Slug, &sk.Category, &sk.Description, &sk.SkillType,
 		&sk.SourceAgent, &sk.SourcePath, &sk.OriginType, &sk.PublishStatus,
 		&sk.ActiveVersion, &sk.Revision, &sk.CreatedAt, &sk.UpdatedAt,
-	)
+		&sk.Priority, &required, &appliesJSON, &envJSON, &effectiveAt, &expiresAt,
+		&sk.ApprovalStatus, &sk.ApprovedBy, &approvedAt, &sk.PublishedVersion,
+	}
+	err := row.Scan(append(dest, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	sk.Required = required != 0
+	_ = json.Unmarshal([]byte(appliesJSON), &sk.AppliesTo)
+	_ = json.Unmarshal([]byte(envJSON), &sk.RequiredEnv)
+	sk.EffectiveAt = nullTimePtr(effectiveAt)
+	sk.ExpiresAt = nullTimePtr(expiresAt)
+	sk.ApprovedAt = nullTimePtr(approvedAt)
 	return &sk, nil
 }
 
-func projectACLClause(col string, allowed []string) (string, []any) {
-	if len(allowed) == 0 {
-		return "", nil
+func nullTimePtr(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
 	}
-	for _, p := range allowed {
-		if p == "*" {
-			return "", nil
-		}
+	v := t.Time.UTC()
+	return &v
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
 	}
-	placeholders := make([]string, len(allowed))
-	args := make([]any, len(allowed))
-	for i, p := range allowed {
-		placeholders[i] = "?"
-		args[i] = p
-	}
-	return fmt.Sprintf("%s IN (%s)", col, strings.Join(placeholders, ",")), args
+	return 0
 }
 
 func nonNilSlice(s []string) []string {
@@ -668,3 +603,6 @@ func escapeLike(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return r.Replace(s)
 }
+
+// DB exposes the underlying database handle (for tests and maintenance).
+func (s *Store) DB() *sql.DB { return s.db }

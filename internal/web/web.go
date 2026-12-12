@@ -5,12 +5,15 @@ import (
 	"context"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/syun/skill-wiki-mcp/internal/access"
 	"github.com/syun/skill-wiki-mcp/internal/auth"
 	"github.com/syun/skill-wiki-mcp/internal/search"
 	"github.com/syun/skill-wiki-mcp/internal/security"
+	"github.com/syun/skill-wiki-mcp/internal/skillmd"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 	"github.com/syun/skill-wiki-mcp/internal/store"
 )
@@ -27,7 +30,18 @@ type Handler struct {
 
 // NewHandler constructs the Web UI handler with parsed HTML templates.
 func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManager, embedder search.EmbeddingProvider, startedAt time.Time) *Handler {
-	tmpl := template.Must(template.New("layout").Parse(baseLayoutHTML))
+	funcs := template.FuncMap{
+		"dict": func(kv ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[kv[i].(string)] = kv[i+1]
+			}
+			return m
+		},
+		"list":     func(v ...string) []string { return v },
+		"contains": func(list []string, v string) bool { return slices.Contains(list, v) },
+	}
+	tmpl := template.Must(template.New("layout").Funcs(funcs).Parse(baseLayoutHTML))
 	template.Must(tmpl.New("login").Parse(loginHTML))
 	template.Must(tmpl.New("dashboard").Parse(dashboardHTML))
 	template.Must(tmpl.New("skills").Parse(skillsHTML))
@@ -38,6 +52,10 @@ func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManag
 	template.Must(tmpl.New("audit").Parse(auditHTML))
 	template.Must(tmpl.New("maintenance").Parse(maintenanceHTML))
 	template.Must(tmpl.New("wiki_merge").Parse(wikiMergeHTML))
+	template.Must(tmpl.New("domains").Parse(domainsHTML))
+	template.Must(tmpl.New("policies").Parse(policiesHTML))
+	template.Must(tmpl.New("experiences").Parse(experiencesHTML))
+	template.Must(tmpl.New("ingests").Parse(ingestsHTML))
 
 	return &Handler{
 		store:     st,
@@ -63,6 +81,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/ui/conflicts/", wrap(http.HandlerFunc(h.handleConflictAction)))
 	mux.Handle("/ui/audit", wrap(http.HandlerFunc(h.handleAudit)))
 	h.registerMaintenanceRoutes(mux, wrap)
+	h.registerKnowledgeRoutes(mux, wrap)
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -96,18 +115,27 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, _ := auth.FromContext(ctx)
-	var allowed []string
-	if p != nil {
-		allowed = p.Projects
-	}
-	counts, _ := h.store.GetServerCounts(ctx)
-	projects, _ := h.store.ListProjects(ctx, allowed)
-	categories, _ := h.store.ListCategories(ctx, allowed)
+	acl := access.ACL(ctx, h.store, p, auth.CapRead)
+	counts, _ := h.store.GetServerCounts(ctx, acl)
+	projects, _ := h.store.ListProjects(ctx, acl)
+	categories, _ := h.store.ListCategories(ctx, acl)
 	drafts, _ := h.store.ListSkills(ctx, store.ListSkillsFilter{
-		PublishStatus:   "draft",
-		AllowedProjects: allowed,
-		Limit:           20,
+		PublishStatus: "draft",
+		ACL:           acl,
+		Limit:         20,
 	})
+	pending, _ := h.store.ListSkills(ctx, store.SkillFilter{
+		Types: []string{store.TypePolicy, store.TypePrerequisite},
+		ACL:   acl,
+		Limit: 200,
+	})
+	var awaiting []store.Skill
+	for _, sk := range pending {
+		if sk.ApprovalStatus == "pending" {
+			awaiting = append(awaiting, sk)
+		}
+	}
+	workspaces, _ := h.store.ListWorkspaces(ctx, acl)
 
 	h.render(w, "dashboard", map[string]any{
 		"Title":      "Dashboard",
@@ -117,36 +145,43 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		"Projects":   projects,
 		"Categories": categories,
 		"Drafts":     drafts,
+		"Awaiting":   awaiting,
+		"Workspaces": workspaces,
 	})
 }
 
 func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, _ := auth.FromContext(ctx)
-	var allowed []string
-	if p != nil {
-		allowed = p.Projects
-	}
+	acl := access.ACL(ctx, h.store, p, auth.CapRead)
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
+	workspace := strings.TrimSpace(r.URL.Query().Get("workspace"))
+	skillType := strings.TrimSpace(r.URL.Query().Get("type"))
+	selectedDomains := r.URL.Query()["domain"]
 	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
 	if mode == "" {
 		mode = "hybrid"
 	}
+	var types []string
+	if skillType != "" {
+		types = []string{skillType}
+	}
+	domains, _ := h.store.ExpandDomains(ctx, selectedDomains)
+	if len(selectedDomains) > 0 && len(domains) == 0 {
+		domains = []string{"\x00none"}
+	}
+	base := store.SkillFilter{Workspace: workspace, Project: project, Category: category, Types: types, Domains: domains, ACL: acl}
 
 	var skills []store.Skill
 	if q != "" {
 		seen := make(map[string]struct{})
 		if mode != "semantic" || h.embedder == nil {
-			hits, err := h.store.SearchSkills(ctx, store.SearchSkillsFilter{
-				Query:           q,
-				Project:         project,
-				Category:        category,
-				AllowedProjects: allowed,
-				Limit:           50,
-			})
+			f := base
+			f.Limit = 50
+			hits, err := h.store.SearchSkills(ctx, store.SearchSkillsFilter{Query: q, SkillFilter: f})
 			if err == nil {
 				for _, hit := range hits {
 					skills = append(skills, hit.Skill)
@@ -162,7 +197,7 @@ func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 							continue
 						}
 						sk, err := h.store.GetSkillByID(ctx, sh.ID)
-						if err != nil || (p != nil && !p.CanAccessProject(sk.Project)) {
+						if err != nil || !acl.Allows(sk.Workspace, sk.Project) {
 							continue
 						}
 						if project != "" && sk.Project != project {
@@ -171,6 +206,15 @@ func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 						if category != "" && sk.Category != category {
 							continue
 						}
+						if (workspace != "" && sk.Workspace != workspace) || (skillType != "" && sk.SkillType != skillType) {
+							continue
+						}
+						if len(domains) > 0 {
+							dm, _ := h.store.SkillDomainsMap(ctx, []string{sk.ID})
+							if !slices.ContainsFunc(dm[sk.ID], func(d string) bool { return slices.Contains(domains, d) }) {
+								continue
+							}
+						}
 						skills = append(skills, *sk)
 						seen[sk.ID] = struct{}{}
 					}
@@ -178,16 +222,20 @@ func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		skills, _ = h.store.ListSkills(ctx, store.ListSkillsFilter{
-			Project:         project,
-			Category:        category,
-			AllowedProjects: allowed,
-			Limit:           100,
-		})
+		f := base
+		f.Limit = 200
+		skills, _ = h.store.ListSkills(ctx, f)
 	}
 
-	projects, _ := h.store.ListProjects(ctx, allowed)
-	categories, _ := h.store.ListCategories(ctx, allowed)
+	projects, _ := h.store.ListProjects(ctx, acl)
+	categories, _ := h.store.ListCategories(ctx, acl)
+	workspaces, _ := h.store.ListWorkspaces(ctx, acl)
+	allDomains, _ := h.store.ListDomains(ctx, acl)
+	ids := make([]string, 0, len(skills))
+	for _, sk := range skills {
+		ids = append(ids, sk.ID)
+	}
+	skillDomains, _ := h.store.SkillDomainsMap(ctx, ids)
 
 	h.render(w, "skills", map[string]any{
 		"Title":           "Skills",
@@ -199,6 +247,13 @@ func (h *Handler) handleSkills(w http.ResponseWriter, r *http.Request) {
 		"SemanticEnabled": h.embedder != nil,
 		"Projects":        projects,
 		"Categories":      categories,
+		"Workspace":       workspace,
+		"Workspaces":      workspaces,
+		"Type":            skillType,
+		"Types":           store.SkillTypes,
+		"DomainTree":      domainTree(allDomains),
+		"SelectedDomains": selectedDomains,
+		"SkillDomains":    skillDomains,
 	})
 }
 
@@ -209,6 +264,10 @@ func (h *Handler) handleSkillDetailOrAction(w http.ResponseWriter, r *http.Reque
 		h.handlePublishToggle(w, r, skillID)
 		return
 	}
+	if strings.HasSuffix(trimmed, "/review") && r.Method == http.MethodPost {
+		h.handleSkillReview(w, r, strings.TrimSuffix(trimmed, "/review"))
+		return
+	}
 
 	ctx := r.Context()
 	p, _ := auth.FromContext(ctx)
@@ -217,8 +276,8 @@ func (h *Handler) handleSkillDetailOrAction(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "skill not found", http.StatusNotFound)
 		return
 	}
-	if p != nil && !p.CanAccessProject(sk.Project) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !access.Allowed(ctx, h.store, p, auth.CapRead, sk.Workspace, sk.Project) {
+		http.Error(w, "skill not found", http.StatusNotFound)
 		return
 	}
 	ver, files, err := h.store.GetSkillVersion(ctx, sk.ID, "")
@@ -234,25 +293,31 @@ func (h *Handler) handleSkillDetailOrAction(w http.ResponseWriter, r *http.Reque
 		csrfToken = c.Value
 	}
 
-	h.render(w, "skill_detail", map[string]any{
+	var visibleWiki []store.RelatedWikiRef
+	for _, rw := range relatedWiki {
+		if a, _, _, err := h.store.GetWikiArticleByID(ctx, rw.WikiID); err == nil && access.Allowed(ctx, h.store, p, auth.CapRead, a.Workspace, "") {
+			visibleWiki = append(visibleWiki, rw)
+		}
+	}
+	data := map[string]any{
 		"Title":       sk.Name,
 		"Skill":       sk,
 		"Version":     ver,
 		"Files":       files,
 		"History":     history,
-		"RelatedWiki": relatedWiki,
-		"IsAdmin":     p != nil && p.Role.IsAdmin(),
+		"RelatedWiki": visibleWiki,
+		"IsAdmin":     access.Allowed(ctx, h.store, p, auth.CapPublish, sk.Workspace, sk.Project),
 		"CSRFToken":   csrfToken,
-	})
+	}
+	for k, v := range h.skillDetailExtras(r, p, sk) {
+		data[k] = v
+	}
+	h.render(w, "skill_detail", data)
 }
 
 func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, skillID string) {
 	ctx := r.Context()
 	p, _ := auth.FromContext(ctx)
-	if p == nil || !p.Role.IsAdmin() {
-		http.Error(w, "admin role required", http.StatusForbidden)
-		return
-	}
 	targetStatus := r.FormValue("target_status")
 	switch targetStatus {
 	case "published", "private", "draft", "review", "archived":
@@ -261,8 +326,12 @@ func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, sk
 		return
 	}
 	sk, err := h.store.GetSkillByID(ctx, skillID)
-	if err != nil {
+	if err != nil || !access.Allowed(ctx, h.store, p, auth.CapRead, sk.Workspace, sk.Project) {
 		http.Error(w, "skill not found", http.StatusNotFound)
+		return
+	}
+	if !access.Allowed(ctx, h.store, p, auth.CapPublish, sk.Workspace, sk.Project) {
+		http.Error(w, "publisher role required", http.StatusForbidden)
 		return
 	}
 	ver, _, err := h.store.GetSkillVersion(ctx, sk.ID, "")
@@ -272,6 +341,14 @@ func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, sk
 	}
 	projectSlug := security.Slugify(sk.Project)
 	if targetStatus == "published" {
+		if err := skillmd.Check(ver.SkillMDContent, sk.Slug); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		if (sk.SkillType == store.TypePolicy || sk.SkillType == store.TypePrerequisite) && sk.ApprovalStatus != "approved" {
+			http.Error(w, "a policy or prerequisite must be approved before it is published", http.StatusUnprocessableEntity)
+			return
+		}
 		if _, err := h.repo.PublishSkill(ctx, ver.StoragePath, projectSlug, sk.Slug, ver.Version); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -282,7 +359,7 @@ func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, sk
 			return
 		}
 	}
-	if _, err := h.store.SetSkillPublishStatus(ctx, sk.ID, targetStatus); err != nil {
+	if _, err := h.store.SetSkillPublishStatusVersion(ctx, sk.ID, targetStatus, ver.Version); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -292,6 +369,8 @@ func (h *Handler) handlePublishToggle(w http.ResponseWriter, r *http.Request, sk
 
 func (h *Handler) handleWikiList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	p, _ := auth.FromContext(ctx)
+	acl := access.ACL(ctx, h.store, p, auth.CapRead)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
 	if mode == "" {
@@ -301,7 +380,7 @@ func (h *Handler) handleWikiList(w http.ResponseWriter, r *http.Request) {
 	var results []store.WikiSearchResult
 	seen := make(map[string]struct{})
 	if q == "" || mode != "semantic" || h.embedder == nil {
-		results, _ = h.store.SearchWiki(ctx, store.SearchWikiFilter{Query: q, Limit: 100})
+		results, _ = h.store.SearchWiki(ctx, store.SearchWikiFilter{Query: q, ACL: acl, Limit: 100})
 		for _, res := range results {
 			seen[res.Article.ID] = struct{}{}
 		}
@@ -314,7 +393,7 @@ func (h *Handler) handleWikiList(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					art, refs, _, err := h.store.GetWikiArticleByID(ctx, sh.ID)
-					if err != nil {
+					if err != nil || !acl.AllowsWorkspace(art.Workspace) {
 						continue
 					}
 					srcIDs := make([]string, 0, len(refs))
@@ -339,26 +418,42 @@ func (h *Handler) handleWikiList(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleWikiDetail(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	slug := strings.TrimPrefix(r.URL.Path, "/ui/wiki/")
+	p, _ := auth.FromContext(ctx)
 	art, refs, related, err := h.store.GetWikiArticleBySlug(ctx, slug)
-	if err != nil {
+	if err != nil || !access.Allowed(ctx, h.store, p, auth.CapRead, art.Workspace, "") {
 		http.Error(w, "wiki article not found", http.StatusNotFound)
 		return
 	}
 	data, _ := h.repo.ReadRepoFile(art.StoragePath)
+	revisions, _ := h.store.ListWikiRevisions(ctx, art.ID)
+	var visibleRefs []store.WikiSourceRef
+	for _, ref := range refs {
+		if sk, err := h.store.GetSkillByID(ctx, ref.SkillID); err == nil && access.Allowed(ctx, h.store, p, auth.CapRead, sk.Workspace, sk.Project) {
+			visibleRefs = append(visibleRefs, ref)
+		}
+	}
 	h.render(w, "wiki_detail", map[string]any{
 		"Title":        art.Title,
 		"Article":      art,
 		"Content":      string(data),
-		"SourceRefs":   refs,
+		"SourceRefs":   visibleRefs,
 		"RelatedSlugs": related,
+		"Revisions":    revisions,
 	})
 }
 
 func (h *Handler) handleConflicts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, _ := auth.FromContext(ctx)
-	issues, _ := h.store.LintWiki(ctx, "all")
-	conflicts, _ := h.store.ListOpenConflicts(ctx)
+	acl := access.ACL(ctx, h.store, p, auth.CapRead)
+	issues, _ := h.store.LintWiki(ctx, "all", acl)
+	all, _ := h.store.ListOpenConflicts(ctx)
+	var conflicts []store.WikiConflictView
+	for _, c := range all {
+		if art, _, _, err := h.store.GetWikiArticleByID(ctx, c.WikiID); err == nil && acl.AllowsWorkspace(art.Workspace) {
+			conflicts = append(conflicts, c)
+		}
+	}
 	var csrfToken string
 	if c, err := r.Cookie(auth.CSRFCookieName); err == nil {
 		csrfToken = c.Value
@@ -439,7 +534,11 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
   <nav>
     <a href="/ui">Dashboard</a>
     <a href="/ui/skills">Skills</a>
+    <a href="/ui/domains">Domains</a>
+    <a href="/ui/policies">Policies</a>
     <a href="/ui/wiki">Wiki</a>
+    <a href="/ui/ingests">Ingests</a>
+    <a href="/ui/experiences">Experiences</a>
     <a href="/ui/conflicts">Conflicts &amp; Lint</a>
     <a href="/ui/audit">Audit</a>
     <a href="/ui/maintenance">Maintenance</a>
@@ -455,6 +554,10 @@ const baseLayoutHTML = `{{define "layout"}}<!DOCTYPE html>
   {{else if eq .Page "audit"}}{{template "audit" .}}
   {{else if eq .Page "maintenance"}}{{template "maintenance" .}}
   {{else if eq .Page "wiki_merge"}}{{template "wiki_merge" .}}
+  {{else if eq .Page "domains"}}{{template "domains" .}}
+  {{else if eq .Page "policies"}}{{template "policies" .}}
+  {{else if eq .Page "experiences"}}{{template "experiences" .}}
+  {{else if eq .Page "ingests"}}{{template "ingests" .}}
   {{end}}
 </body>
 </html>{{end}}`
@@ -478,10 +581,16 @@ const dashboardHTML = `{{define "dashboard"}}
   <li>Active Ingests: {{.Counts.ActiveIngestCount}}</li>
   <li>Open Conflicts: {{.Counts.OpenConflictCount}}</li>
 </ul>
+<h2>Workspaces</h2>
+<ul>{{range .Workspaces}}<li><a href="/ui/skills?workspace={{.Name}}">{{.Name}}</a>{{if .RequireTrustedAgent}} <span class="badge">trusted agents only</span>{{end}}</li>{{end}}</ul>
 <h2>Projects</h2>
-<ul>{{range .Projects}}<li><a href="/ui/skills?project={{.Project}}">{{.Project}}</a> ({{.Count}})</li>{{end}}</ul>
+<ul>{{range .Projects}}<li><a href="/ui/skills?workspace={{.Workspace}}&project={{.Project}}">{{.Workspace}}/{{.Project}}</a> ({{.Count}})</li>{{end}}</ul>
 <h2>Categories</h2>
 <ul>{{range .Categories}}<li><a href="/ui/skills?category={{.Category}}">{{.Category}}</a> ({{.Count}})</li>{{end}}</ul>
+{{if .Awaiting}}
+<h2>Policies / Prerequisites Awaiting Approval</h2>
+<ul>{{range .Awaiting}}<li><a href="/ui/skills/{{.ID}}">{{.Workspace}}/{{.Project}}/{{.Name}}</a> ({{.SkillType}})</li>{{end}}</ul>
+{{end}}
 {{if .Drafts}}
 <h2>Drafts Pending Review</h2>
 <ul>{{range .Drafts}}<li><a href="/ui/skills/{{.ID}}">{{.Project}}/{{.Name}}</a> ({{.PublishStatus}})</li>{{end}}</ul>
@@ -491,7 +600,13 @@ const dashboardHTML = `{{define "dashboard"}}
 const skillsHTML = `{{define "skills"}}
 <h1>Skills</h1>
 <form method="get" action="/ui/skills" hx-get="/ui/skills" hx-target="body">
-  <input type="text" name="q" value="{{.Query}}" placeholder="Search skills...">
+  <input type="text" name="q" value="{{.Query}}" placeholder="Search skills (日本語 / English)...">
+  <select name="workspace"><option value="">all workspaces</option>
+  {{range .Workspaces}}<option value="{{.Name}}" {{if eq .Name $.Workspace}}selected{{end}}>{{.Name}}</option>{{end}}
+  </select>
+  <select name="type"><option value="">all types</option>
+  {{range .Types}}<option value="{{.}}" {{if eq . $.Type}}selected{{end}}>{{.}}</option>{{end}}
+  </select>
   <input type="text" name="project" value="{{.Project}}" placeholder="Project">
   <input type="text" name="category" value="{{.Category}}" placeholder="Category">
   {{if .SemanticEnabled}}
@@ -502,15 +617,21 @@ const skillsHTML = `{{define "skills"}}
   </select>
   {{end}}
   <button type="submit">Filter / Search</button>
+  {{if .DomainTree}}
+  <details {{if .SelectedDomains}}open{{end}}><summary>Knowledge domains (multiple; sub-domains included)</summary>
+  {{range .DomainTree}}<label style="display:block;">{{.Indent}}<input type="checkbox" name="domain" value="{{.ID}}" {{if contains $.SelectedDomains .ID}}checked{{end}}> {{.Name}} ({{.SkillCount}})</label>{{end}}
+  </details>
+  {{end}}
 </form>
 <table>
-  <thead><tr><th>Project</th><th>Name</th><th>Category</th><th>Status</th><th>Active Version</th></tr></thead>
+  <thead><tr><th>Workspace / Project</th><th>Name</th><th>Type</th><th>Domains</th><th>Status</th><th>Active Version</th></tr></thead>
   <tbody>
   {{range .Skills}}
     <tr>
-      <td>{{.Project}}</td>
+      <td>{{.Workspace}} / {{.Project}}</td>
       <td><a href="/ui/skills/{{.ID}}">{{.Name}}</a></td>
-      <td>{{.Category}}</td>
+      <td>{{.SkillType}}</td>
+      <td>{{range index $.SkillDomains .ID}}<a href="/ui/skills?domain={{.}}"><span class="badge">{{.}}</span></a> {{end}}</td>
       <td><span class="badge">{{.PublishStatus}}</span></td>
       <td>v{{.ActiveVersion}}</td>
     </tr>
@@ -520,10 +641,15 @@ const skillsHTML = `{{define "skills"}}
 {{end}}`
 
 const skillDetailHTML = `{{define "skill_detail"}}
-<h1>{{.Skill.Project}} / {{.Skill.Name}}</h1>
+<h1>{{.Skill.Workspace}} / {{.Skill.Project}} / {{.Skill.Name}}</h1>
 <p>{{.Skill.Description}}</p>
 <ul>
   <li>Skill ID: <code>{{.Skill.ID}}</code></li>
+  <li>Type: <span class="badge">{{.Skill.SkillType}}</span>{{if .Skill.Required}} <span class="badge">required</span>{{end}} Priority: {{.Skill.Priority}}</li>
+  <li>Domains: {{range .Domains}}<a href="/ui/skills?domain={{.}}"><span class="badge">{{.}}</span></a> {{end}}</li>
+  {{if .Governed}}<li>Approval: <span class="badge">{{.Skill.ApprovalStatus}}</span>{{if .Skill.ApprovedBy}} by {{.Skill.ApprovedBy}}{{end}}</li>
+  <li>Applies to: {{with .Skill.AppliesTo}}{{range .Projects}}project:{{.}} {{end}}{{range .Domains}}domain:{{.}} {{end}}{{range .Keywords}}keyword:{{.}} {{end}}{{range .Agents}}agent:{{.}} {{end}}{{end}}</li>{{end}}
+  {{if .Skill.PublishedVersion}}<li>Published version (served to standard clients): v{{.Skill.PublishedVersion}}</li>{{end}}
   <li>Origin: {{.Skill.OriginType}} (Agent: {{.Skill.SourceAgent}}, Path: {{.Skill.SourcePath}})</li>
   <li>Status: <span class="badge">{{.Skill.PublishStatus}}</span> | Active Version: v{{.Version.Version}} (rev {{.Skill.Revision}})</li>
 </ul>
@@ -540,8 +666,24 @@ const skillDetailHTML = `{{define "skill_detail"}}
   <button type="submit">Update Publish Status</button>
 </form>
 {{end}}
+{{if and .Governed .CanReview}}
+<form method="post" action="/ui/skills/{{.Skill.ID}}/review">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <select name="decision"><option value="approved">approve</option><option value="rejected">reject</option><option value="pending">back to pending</option></select>
+  <button type="submit">Review v{{.Skill.ActiveVersion}}</button>
+</form>
+{{end}}
 <h2>SKILL.md</h2>
 <pre>{{.Version.SkillMDContent}}</pre>
+<h2>Files</h2>
+<ul>{{range .Files}}<li><code>{{.RelPath}}</code> ({{.SizeBytes}} bytes, {{.MimeType}})</li>{{end}}</ul>
+{{if .Bindings}}<h2>MCP Tool Bindings</h2>
+<ul>{{range .Bindings}}<li><code>{{.Server}}/{{.Tool}}</code> operation: {{.Operation}}</li>{{end}}</ul>{{end}}
+{{if .Relations}}<h2>Relations</h2>
+<ul>{{range .Relations}}<li>{{if .Incoming}}&larr; {{end}}{{.Relation}}: <a href="/ui/skills/{{.Skill.ID}}">{{.Skill.Name}}</a></li>{{end}}</ul>{{end}}
+{{if .Deps}}<h2>Dependencies</h2>
+<ul>{{range .Deps}}<li>depth {{.Depth}}: <a href="/ui/skills/{{.Skill.ID}}">{{.Skill.Name}}</a> v{{.Skill.ActiveVersion}}</li>{{end}}</ul>{{end}}
+{{if .Cycles}}<p style="color:#dc2626;">Circular dependency detected.</p>{{end}}
 <h2>Related Wiki Articles</h2>
 <ul>{{range .RelatedWiki}}<li><a href="/ui/wiki/{{.Slug}}">{{.Title}}</a></li>{{end}}</ul>
 <h2>Version History</h2>
@@ -585,13 +727,18 @@ const wikiListHTML = `{{define "wiki_list"}}
 
 const wikiDetailHTML = `{{define "wiki_detail"}}
 <h1>{{.Article.Title}}</h1>
-<p>Category: {{.Article.Category}} | Status: <span class="badge">{{.Article.Status}}</span> | Revision: {{.Article.Revision}}</p>
+<p>Workspace: {{.Article.Workspace}} | Category: {{.Article.Category}} | Domains: {{range .Article.Domains}}<span class="badge">{{.}}</span> {{end}}| Status: <span class="badge">{{.Article.Status}}</span> | Revision: {{.Article.Revision}}</p>
 <h2>Content</h2>
 <pre>{{.Content}}</pre>
 <h2>Source Skills</h2>
 <ul>{{range .SourceRefs}}<li><a href="/ui/skills/{{.SkillID}}">{{.SkillID}}</a> (v{{.SkillVersion}})</li>{{end}}</ul>
 <h2>Related Wiki Articles</h2>
 <ul>{{range .RelatedSlugs}}<li><a href="/ui/wiki/{{.}}">{{.}}</a></li>{{end}}</ul>
+<h2>Revision History</h2>
+<table>
+  <thead><tr><th>Rev</th><th>Time</th><th>Author</th><th>Note</th><th>SHA-256</th></tr></thead>
+  <tbody>{{range .Revisions}}<tr><td>{{.Revision}}</td><td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td>{{.Author}}</td><td>{{.Note}}</td><td><code>{{.ContentSHA256}}</code></td></tr>{{end}}</tbody>
+</table>
 {{end}}`
 
 const conflictsHTML = `{{define "conflicts"}}

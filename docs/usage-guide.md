@@ -111,10 +111,20 @@ sudo systemctl status skill-wiki-mcp
 
 ### エージェント用メタ Skill の導入（推奨）
 
-以下の 2 つの Skill をエージェントのスキルディレクトリ（`.agents/skills/`、`.pi/skills/`、`.kiro/skills/` 等）にコピーしておくと、AI エージェントが手順を迷わず実行できます。
+Bootstrap Skills をエージェントのスキルディレクトリ（`.agents/skills/`、`.claude/skills/`、`.pi/skills/`、`.kiro/skills/` 等）に置いておくと、AI エージェントが手順を迷わず実行できます。バイナリに含まれているので、次のコマンドで展開できます。
 
-- [skills/skill-wiki-ingest/SKILL.md](../skills/skill-wiki-ingest/SKILL.md): ワークスペース内の `SKILL.md` を自動発見して登録・Wiki化する手順
-- [skills/skill-wiki-search/SKILL.md](../skills/skill-wiki-search/SKILL.md): 必要な知識だけを段階的に検索・取得する手順
+```bash
+./skill-wiki-mcp bootstrap-skills -dir .claude/skills
+```
+
+- [skill-wiki-context](../bootstrap-skills/skill-wiki-context/SKILL.md): 作業開始時に方針・事前準備・必要な知識を取得する
+- [skill-wiki-discovery](../bootstrap-skills/skill-wiki-discovery/SKILL.md): 必要な Skill を段階的に検索・取得する
+- [skill-wiki-tool-preparation](../bootstrap-skills/skill-wiki-tool-preparation/SKILL.md): 他の MCP ツールを使う前の確認
+- [skill-wiki-experience](../bootstrap-skills/skill-wiki-experience/SKILL.md): 作業経験の登録
+- [skill-wiki-ingest](../bootstrap-skills/skill-wiki-ingest/SKILL.md): ローカルの `SKILL.md` の登録と Wiki 化（管理担当向け）
+- [skill-wiki-maintenance](../bootstrap-skills/skill-wiki-maintenance/SKILL.md): Wiki の整合性検査と改善（管理担当向け）
+
+同じ Skill はサーバー起動時に `default` Workspace の `skill-wiki` プロジェクトにも登録・公開されます。詳しくは [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) を参照してください。
 
 ---
 

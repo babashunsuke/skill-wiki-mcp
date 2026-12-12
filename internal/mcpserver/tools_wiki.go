@@ -9,6 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/syun/skill-wiki-mcp/internal/auth"
+
+	"github.com/syun/skill-wiki-mcp/internal/access"
 	"github.com/syun/skill-wiki-mcp/internal/ingest"
 	"github.com/syun/skill-wiki-mcp/internal/security"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
@@ -18,11 +21,13 @@ import (
 
 // WikiSearchInput defines parameters for wiki_search.
 type WikiSearchInput struct {
-	Query    string `json:"query,omitempty" jsonschema:"Keyword or natural-language search query"`
-	Category string `json:"category,omitempty" jsonschema:"Filter by Wiki category"`
-	Status   string `json:"status,omitempty" jsonschema:"Filter by status (active, conflict_review, archived)"`
-	Mode     string `json:"mode,omitempty" jsonschema:"Search mode: hybrid (default), keyword, or semantic"`
-	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum results to return (default 20)"`
+	Query     string   `json:"query,omitempty" jsonschema:"Keyword or natural-language search query"`
+	Workspace string   `json:"workspace,omitempty" jsonschema:"Filter by workspace"`
+	Domains   []string `json:"domains,omitempty" jsonschema:"Filter by knowledge domains (includes sub-domains)"`
+	Category  string   `json:"category,omitempty" jsonschema:"Filter by Wiki category"`
+	Status    string   `json:"status,omitempty" jsonschema:"Filter by status (active, conflict_review, archived)"`
+	Mode      string   `json:"mode,omitempty" jsonschema:"Search mode: hybrid (default), keyword, or semantic"`
+	Limit     int      `json:"limit,omitempty" jsonschema:"Maximum results to return (default 20)"`
 }
 
 // WikiSearchOutput returns matching Wiki article summaries.
@@ -49,6 +54,8 @@ type WikiReadOutput struct {
 
 // WikiCreateInput defines parameters for wiki_create.
 type WikiCreateInput struct {
+	Workspace    string                `json:"workspace,omitempty" jsonschema:"Workspace (defaults to the source skills' workspace)"`
+	Domains      []string              `json:"domains,omitempty" jsonschema:"Knowledge domain IDs"`
 	Slug         string                `json:"slug" jsonschema:"URL/filename-safe article slug"`
 	Title        string                `json:"title" jsonschema:"Article title"`
 	Category     string                `json:"category,omitempty" jsonschema:"Wiki category (concepts, workflows, tools, troubleshooting)"`
@@ -70,6 +77,8 @@ type WikiWriteOutput struct {
 
 // WikiUpdateInput defines parameters for wiki_update.
 type WikiUpdateInput struct {
+	Domains          []string              `json:"domains,omitempty" jsonschema:"Replace knowledge domains (omit to keep)"`
+	Note             string                `json:"note,omitempty" jsonschema:"Short change note for the history"`
 	Slug             string                `json:"slug" jsonschema:"Target article slug"`
 	ExpectedRevision int                   `json:"expected_revision" jsonschema:"Expected current revision for optimistic concurrency control"`
 	Title            string                `json:"title" jsonschema:"Updated title"`
@@ -91,8 +100,8 @@ type WikiRelatedInput struct {
 
 // WikiRelatedOutput returns connected Wiki articles and Skills.
 type WikiRelatedOutput struct {
-	RelatedWiki   []store.WikiArticle   `json:"related_wiki"`
-	RelatedSkills []store.Skill         `json:"related_skills"`
+	RelatedWiki   []store.WikiArticle `json:"related_wiki"`
+	RelatedSkills []store.Skill       `json:"related_skills"`
 }
 
 // WikiLintInput defines parameters for wiki_lint.
@@ -106,41 +115,65 @@ type WikiLintOutput struct {
 	Count  int                   `json:"count"`
 }
 
+// WikiHistoryInput defines parameters for wiki_history.
+type WikiHistoryInput struct {
+	Slug string `json:"slug" jsonschema:"Article slug"`
+}
+
+// WikiHistoryOutput returns an article's revision history (newest first).
+type WikiHistoryOutput struct {
+	Slug      string               `json:"slug"`
+	Revisions []store.WikiRevision `json:"revisions"`
+}
+
 func (s *Server) registerWikiTools() {
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "wiki_search",
 		Description: "Search synthesized Wiki knowledge articles by keyword, category, or status.",
 	}, s.handleWikiSearch)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "wiki_read",
 		Description: "Read a Wiki article (or SCHEMA.md / index.md / changelog.md) with its source attributions and revision.",
 	}, s.handleWikiRead)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapEdit, &mcp.Tool{
 		Name:        "wiki_create",
 		Description: "Create a new Wiki article with mandatory source skill references. Stages if ingest_id is provided.",
 	}, s.handleWikiCreate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapEdit, &mcp.Tool{
 		Name:        "wiki_update",
 		Description: "Update an existing Wiki article with optimistic revision locking. Stages if ingest_id is provided.",
 	}, s.handleWikiUpdate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "wiki_related",
 		Description: "Find related Wiki articles and Skills connected to a given Wiki slug or Skill ID.",
 	}, s.handleWikiRelated)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, auth.CapRead, &mcp.Tool{
 		Name:        "wiki_lint",
 		Description: "Check Wiki integrity for broken links, missing sources, unresolved conflicts, and stale skill references.",
 	}, s.handleWikiLint)
+
+	addTool(s, auth.CapRead, &mcp.Tool{
+		Name:        "wiki_history",
+		Description: "List an article's revisions: author, note, sources, and content hash.",
+	}, s.handleWikiHistory)
 }
 
 func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, in WikiSearchInput) (*mcp.CallToolResult, WikiSearchOutput, error) {
-	if _, err := requireRead(ctx); err != nil {
+	principal, err := requireRead(ctx)
+	if err != nil {
 		return nil, WikiSearchOutput{}, err
+	}
+	acl := s.acl(ctx, principal, auth.CapRead)
+	var domains []string
+	if len(in.Domains) > 0 {
+		if domains, err = s.store.ExpandDomains(ctx, in.Domains); err != nil {
+			return nil, WikiSearchOutput{}, err
+		}
 	}
 	mode := strings.ToLower(strings.TrimSpace(in.Mode))
 	if mode == "" {
@@ -148,13 +181,15 @@ func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 
 	var results []store.WikiSearchResult
-	var err error
 	if mode != "semantic" || s.embedder == nil || strings.TrimSpace(in.Query) == "" {
 		results, err = s.store.SearchWiki(ctx, store.SearchWikiFilter{
-			Query:    in.Query,
-			Category: in.Category,
-			Status:   in.Status,
-			Limit:    in.Limit,
+			Query:     in.Query,
+			Category:  in.Category,
+			Status:    in.Status,
+			Workspace: in.Workspace,
+			Domains:   domains,
+			ACL:       acl,
+			Limit:     in.Limit,
 		})
 		if err != nil {
 			return nil, WikiSearchOutput{}, err
@@ -178,7 +213,13 @@ func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, i
 						continue
 					}
 					art, refs, _, artErr := s.store.GetWikiArticleByID(ctx, sh.ID)
-					if artErr != nil {
+					if artErr != nil || !acl.AllowsWorkspace(art.Workspace) {
+						continue
+					}
+					if in.Workspace != "" && art.Workspace != in.Workspace {
+						continue
+					}
+					if len(domains) > 0 && !overlaps(art.Domains, domains) {
 						continue
 					}
 					if in.Category != "" && art.Category != in.Category {
@@ -203,35 +244,36 @@ func (s *Server) handleWikiSearch(ctx context.Context, _ *mcp.CallToolRequest, i
 			}
 		}
 	}
-	return nil, WikiSearchOutput{Results: results, Count: len(results)}, nil
+	return nil, WikiSearchOutput{Results: nonNil(results), Count: len(results)}, nil
 }
 
 func (s *Server) handleWikiRead(ctx context.Context, _ *mcp.CallToolRequest, in WikiReadInput) (*mcp.CallToolResult, WikiReadOutput, error) {
-	if _, err := requireRead(ctx); err != nil {
+	principal, err := requireRead(ctx)
+	if err != nil {
 		return nil, WikiReadOutput{}, err
 	}
 
 	switch in.Slug {
-	case "SCHEMA.md", "index.md", "changelog.md":
+	case "SCHEMA.md":
 		data, err := s.repo.ReadRepoFile(in.Slug)
 		if err != nil {
 			return nil, WikiReadOutput{}, err
 		}
 		return nil, WikiReadOutput{Slug: in.Slug, Content: string(data)}, nil
+	case "index.md", "changelog.md":
+		// These files cover every workspace, so they are rendered per caller.
+		content, err := s.renderScopedWikiFile(ctx, principal, in.Slug)
+		if err != nil {
+			return nil, WikiReadOutput{}, err
+		}
+		return nil, WikiReadOutput{Slug: in.Slug, Content: content}, nil
 	}
 
-	var art *store.WikiArticle
-	var refs []store.WikiSourceRef
-	var related []string
-	var err error
-
-	if in.WikiID != "" {
-		art, refs, related, err = s.store.GetWikiArticleByID(ctx, in.WikiID)
-	} else if in.Slug != "" {
-		art, refs, related, err = s.store.GetWikiArticleBySlug(ctx, security.Slugify(in.Slug))
-	} else {
-		return nil, WikiReadOutput{}, errors.New("slug or wiki_id is required")
+	slug := in.Slug
+	if slug != "" {
+		slug = security.Slugify(slug)
 	}
+	art, refs, related, err := s.visibleWiki(ctx, principal, auth.CapRead, slug, in.WikiID)
 	if err != nil {
 		return nil, WikiReadOutput{}, err
 	}
@@ -251,7 +293,7 @@ func (s *Server) handleWikiRead(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, in WikiCreateInput) (*mcp.CallToolResult, WikiWriteOutput, error) {
-	principal, err := requireWrite(ctx, "")
+	principal, err := requireAny(ctx, auth.CapEdit)
 	if err != nil {
 		return nil, WikiWriteOutput{}, err
 	}
@@ -265,6 +307,14 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, WikiWriteOutput{}, err
 	}
 
+	workspace, err := s.sourceWorkspace(ctx, principal, in.Workspace, in.SourceRefs)
+	if err != nil {
+		return nil, WikiWriteOutput{}, err
+	}
+	if !s.allowed(ctx, principal, auth.CapEdit, workspace, "") {
+		return nil, WikiWriteOutput{}, permissionDenied(auth.CapEdit)
+	}
+
 	slug := security.Slugify(in.Slug)
 	cat := security.Slugify(in.Category)
 	if cat == "" {
@@ -273,7 +323,16 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 	related := mergeRelatedSlugs(in.RelatedSlugs, in.Content)
 
 	if in.IngestID != "" {
-		err := s.ingestMgr.Stage(ctx, in.IngestID, ingest.StagedOperation{
+		sess, err := s.ownIngest(ctx, principal, in.IngestID)
+		if err != nil {
+			return nil, WikiWriteOutput{}, err
+		}
+		if sess.Workspace != workspace {
+			return nil, WikiWriteOutput{}, errors.New("source skills are not in the ingest session's workspace")
+		}
+		err = s.ingestMgr.Stage(ctx, in.IngestID, ingest.StagedOperation{
+			Domains:      in.Domains,
+			Author:       principal.Name,
 			Slug:         slug,
 			Title:        in.Title,
 			Category:     cat,
@@ -297,6 +356,7 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 
 	art := store.WikiArticle{
 		ID:          uuid.NewString(),
+		Workspace:   workspace,
 		Slug:        slug,
 		Title:       in.Title,
 		Category:    cat,
@@ -310,6 +370,9 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 		SourceRefs:   in.SourceRefs,
 		RelatedSlugs: related,
 		IsUpdate:     false,
+		Domains:      in.Domains,
+		Author:       principal.Name,
+		Note:         "created",
 	})
 	if err != nil {
 		return nil, WikiWriteOutput{}, err
@@ -325,7 +388,7 @@ func (s *Server) handleWikiCreate(ctx context.Context, _ *mcp.CallToolRequest, i
 }
 
 func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, in WikiUpdateInput) (*mcp.CallToolResult, WikiWriteOutput, error) {
-	principal, err := requireWrite(ctx, "")
+	principal, err := requireAny(ctx, auth.CapEdit)
 	if err != nil {
 		return nil, WikiWriteOutput{}, err
 	}
@@ -343,6 +406,13 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 
 	slug := security.Slugify(in.Slug)
+	existing, _, _, err := s.visibleWiki(ctx, principal, auth.CapEdit, slug, "")
+	if err != nil {
+		return nil, WikiWriteOutput{}, err
+	}
+	if _, err := s.sourceWorkspace(ctx, principal, existing.Workspace, in.SourceRefs); err != nil {
+		return nil, WikiWriteOutput{}, err
+	}
 	cat := security.Slugify(in.Category)
 	if cat == "" {
 		cat = "general"
@@ -354,7 +424,16 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 	related := mergeRelatedSlugs(in.RelatedSlugs, in.Content)
 
 	if in.IngestID != "" {
-		err := s.ingestMgr.Stage(ctx, in.IngestID, ingest.StagedOperation{
+		sess, err := s.ownIngest(ctx, principal, in.IngestID)
+		if err != nil {
+			return nil, WikiWriteOutput{}, err
+		}
+		if sess.Workspace != existing.Workspace {
+			return nil, WikiWriteOutput{}, errors.New("article is not in the ingest session's workspace")
+		}
+		err = s.ingestMgr.Stage(ctx, in.IngestID, ingest.StagedOperation{
+			Domains:          in.Domains,
+			Author:           principal.Name,
 			Slug:             slug,
 			Title:            in.Title,
 			Category:         cat,
@@ -379,6 +458,7 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 
 	saved, err := s.store.SaveWikiArticle(ctx, store.SaveWikiParams{
 		Article: store.WikiArticle{
+			Workspace:   existing.Workspace,
 			Slug:        slug,
 			Title:       in.Title,
 			Category:    cat,
@@ -391,6 +471,9 @@ func (s *Server) handleWikiUpdate(ctx context.Context, _ *mcp.CallToolRequest, i
 		RelatedSlugs:     related,
 		ExpectedRevision: in.ExpectedRevision,
 		IsUpdate:         true,
+		Domains:          in.Domains,
+		Author:           principal.Name,
+		Note:             in.Note,
 	})
 	if err != nil {
 		return nil, WikiWriteOutput{}, err
@@ -418,7 +501,7 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 
 	var queue []string
 	if in.Slug != "" {
-		art, refs, relSlugs, err := s.store.GetWikiArticleBySlug(ctx, security.Slugify(in.Slug))
+		art, refs, relSlugs, err := s.visibleWiki(ctx, principal, auth.CapRead, security.Slugify(in.Slug), "")
 		if err != nil {
 			return nil, WikiRelatedOutput{}, err
 		}
@@ -428,12 +511,11 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 		}
 		queue = append(queue, relSlugs...)
 	} else if in.SkillID != "" {
-		seenSkill[in.SkillID] = struct{}{}
-		refs, err := s.store.GetRelatedWikiForSkill(ctx, in.SkillID)
-		if err != nil {
+		if _, err := s.visibleSkill(ctx, principal, auth.CapRead, in.SkillID); err != nil {
 			return nil, WikiRelatedOutput{}, err
 		}
-		for _, r := range refs {
+		seenSkill[in.SkillID] = struct{}{}
+		for _, r := range s.visibleWikiRefs(ctx, principal, in.SkillID) {
 			queue = append(queue, r.Slug)
 		}
 	} else {
@@ -452,7 +534,7 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 				continue
 			}
 			seenWiki[slug] = struct{}{}
-			art, refs, relSlugs, err := s.store.GetWikiArticleBySlug(ctx, slug)
+			art, refs, relSlugs, err := s.visibleWiki(ctx, principal, auth.CapRead, slug, "")
 			if err != nil {
 				continue
 			}
@@ -470,31 +552,33 @@ func (s *Server) handleWikiRelated(ctx context.Context, _ *mcp.CallToolRequest, 
 			continue
 		}
 		sk, err := s.store.GetSkillByID(ctx, sid)
-		if err == nil && principal.CanAccessProject(sk.Project) {
+		if err == nil && s.allowed(ctx, principal, auth.CapRead, sk.Workspace, sk.Project) {
 			skillOut = append(skillOut, *sk)
 		}
 	}
 
-	return nil, WikiRelatedOutput{RelatedWiki: wikiOut, RelatedSkills: skillOut}, nil
+	return nil, WikiRelatedOutput{RelatedWiki: nonNil(wikiOut), RelatedSkills: nonNil(skillOut)}, nil
 }
 
 func (s *Server) handleWikiLint(ctx context.Context, _ *mcp.CallToolRequest, in WikiLintInput) (*mcp.CallToolResult, WikiLintOutput, error) {
-	if _, err := requireRead(ctx); err != nil {
+	principal, err := requireRead(ctx)
+	if err != nil {
 		return nil, WikiLintOutput{}, err
 	}
+	acl := s.acl(ctx, principal, auth.CapRead)
 
 	scope := in.Scope
 	if scope == "" {
 		scope = "all"
 	}
 
-	issues, err := s.store.LintWiki(ctx, scope)
+	issues, err := s.store.LintWiki(ctx, scope, acl)
 	if err != nil {
 		return nil, WikiLintOutput{}, err
 	}
 
 	if scope == "all" || scope == "links" {
-		articles, err := s.store.ListAllWikiArticles(ctx)
+		articles, err := s.store.ListWikiArticles(ctx, acl)
 		if err == nil {
 			known := make(map[string]struct{}, len(articles))
 			for _, a := range articles {
@@ -525,7 +609,87 @@ func (s *Server) handleWikiLint(ctx context.Context, _ *mcp.CallToolRequest, in 
 		}
 	}
 
-	return nil, WikiLintOutput{Issues: issues, Count: len(issues)}, nil
+	return nil, WikiLintOutput{Issues: nonNil(issues), Count: len(issues)}, nil
+}
+
+func (s *Server) handleWikiHistory(ctx context.Context, _ *mcp.CallToolRequest, in WikiHistoryInput) (*mcp.CallToolResult, WikiHistoryOutput, error) {
+	principal, err := requireRead(ctx)
+	if err != nil {
+		return nil, WikiHistoryOutput{}, err
+	}
+	art, _, _, err := s.visibleWiki(ctx, principal, auth.CapRead, security.Slugify(in.Slug), "")
+	if err != nil {
+		return nil, WikiHistoryOutput{}, err
+	}
+	revs, err := s.store.ListWikiRevisions(ctx, art.ID)
+	if err != nil {
+		return nil, WikiHistoryOutput{}, err
+	}
+	return nil, WikiHistoryOutput{Slug: art.Slug, Revisions: nonNil(revs)}, nil
+}
+
+// sourceWorkspace checks that every cited skill is visible and in one
+// workspace, and returns it. Wiki knowledge never mixes workspaces.
+func (s *Server) sourceWorkspace(ctx context.Context, p *auth.Principal, workspace string, refs []store.WikiSourceRef) (string, error) {
+	workspace = strings.TrimSpace(workspace)
+	for _, r := range refs {
+		sk, err := s.visibleSkill(ctx, p, auth.CapRead, r.SkillID)
+		if err != nil {
+			return "", fmt.Errorf("source_ref: %w", err)
+		}
+		if workspace == "" {
+			workspace = sk.Workspace
+		}
+		if sk.Workspace != workspace {
+			return "", fmt.Errorf("source skill %s is in another workspace: wiki articles may only cite skills from their own workspace", r.SkillID)
+		}
+	}
+	if workspace == "" {
+		workspace = access.DefaultWorkspace(p)
+	}
+	return workspace, nil
+}
+
+// renderScopedWikiFile renders index.md or changelog.md from only the articles the caller can read.
+func (s *Server) renderScopedWikiFile(ctx context.Context, p *auth.Principal, name string) (string, error) {
+	acl := s.acl(ctx, p, auth.CapRead)
+	if name == "index.md" {
+		arts, err := s.store.ListWikiArticles(ctx, acl)
+		if err != nil {
+			return "", err
+		}
+		return string(wiki.RenderIndexMD(arts)), nil
+	}
+	changes, err := s.store.RecentWikiChanges(ctx, acl, 200)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("# Wiki Changelog\n\n")
+	for _, c := range changes {
+		fmt.Fprintf(&b, "- %s [%s] %s rev %d: %s", c.CreatedAt.Format("2006-01-02 15:04"), c.Workspace, c.Slug, c.Revision, c.Title)
+		if c.Note != "" {
+			fmt.Fprintf(&b, " (%s)", c.Note)
+		}
+		if c.Author != "" {
+			fmt.Fprintf(&b, " by %s", c.Author)
+		}
+		b.WriteString("\n")
+	}
+	return b.String(), nil
+}
+
+func overlaps(a, b []string) bool {
+	set := make(map[string]struct{}, len(b))
+	for _, x := range b {
+		set[x] = struct{}{}
+	}
+	for _, x := range a {
+		if _, ok := set[x]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) resolveRawPaths(ctx context.Context, refs []store.WikiSourceRef) (map[string]string, error) {

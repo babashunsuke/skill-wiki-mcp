@@ -16,44 +16,177 @@ import (
 // Role represents an authorization role.
 type Role string
 
+// Roles from lowest to highest privilege. RoleReadOnly is the legacy name of RoleReader.
 const (
-	RoleReadOnly Role = "readonly"
-	RoleEditor   Role = "editor"
-	RoleAdmin    Role = "admin"
+	RoleReadOnly    Role = "readonly"
+	RoleReader      Role = "reader"
+	RoleContributor Role = "contributor"
+	RoleEditor      Role = "editor"
+	RoleReviewer    Role = "reviewer"
+	RolePublisher   Role = "publisher"
+	RoleAdmin       Role = "admin"
 )
 
-// CanRead reports whether the role permits read operations.
-func (r Role) CanRead() bool {
-	return r == RoleReadOnly || r == RoleEditor || r == RoleAdmin
+// Capability is an operation class that a role may be allowed to perform.
+// Each role allows its own capability and every capability below it.
+type Capability int
+
+const (
+	// CapRead: search and read skills, wiki, policies, experiences.
+	CapRead Capability = iota + 1
+	// CapContribute: register skills and experiences.
+	CapContribute
+	// CapEdit: edit wiki articles, classify skills, manage domains.
+	CapEdit
+	// CapReview: approve or reject policies, drafts, and experiences.
+	CapReview
+	// CapPublish: publish, unpublish, and roll back skills.
+	CapPublish
+	// CapAdmin: manage workspaces and server maintenance.
+	CapAdmin
+)
+
+// Level returns the privilege level of the role (0 for unknown roles).
+func (r Role) Level() int {
+	switch r {
+	case RoleReadOnly, RoleReader:
+		return int(CapRead)
+	case RoleContributor:
+		return int(CapContribute)
+	case RoleEditor:
+		return int(CapEdit)
+	case RoleReviewer:
+		return int(CapReview)
+	case RolePublisher:
+		return int(CapPublish)
+	case RoleAdmin:
+		return int(CapAdmin)
+	}
+	return 0
 }
+
+// Allows reports whether the role grants capability c.
+func (r Role) Allows(c Capability) bool { return r.Level() >= int(c) }
+
+// CanRead reports whether the role permits read operations.
+func (r Role) CanRead() bool { return r.Allows(CapRead) }
 
 // CanWrite reports whether the role permits creating or updating skills and wiki articles.
-func (r Role) CanWrite() bool {
-	return r == RoleEditor || r == RoleAdmin
+func (r Role) CanWrite() bool { return r.Allows(CapEdit) }
+
+// IsAdmin reports whether the role permits administrative operations.
+func (r Role) IsAdmin() bool { return r.Allows(CapAdmin) }
+
+// Grant gives a role within one workspace ("*" = all), limited to projects ("*" = all).
+type Grant struct {
+	Workspace string
+	Role      Role
+	Projects  []string
 }
 
-// IsAdmin reports whether the role permits administrative operations (publish, rollback, config).
-func (r Role) IsAdmin() bool {
-	return r == RoleAdmin
+// Scope is a workspace and the projects in it that a principal may access.
+// Projects containing "*" means every project in the workspace.
+type Scope struct {
+	Workspace string
+	Projects  []string
 }
 
 // Principal represents an authenticated caller and its permissions.
 type Principal struct {
-	TokenID  string
-	Name     string
-	Role     Role
+	TokenID string
+	Name    string
+	// Role is the highest role across all grants (used to choose the tool set).
+	Role Role
+	// Projects is kept for backward compatibility; prefer Can / Scopes.
 	Projects []string
+	Grants   []Grant
+	// Trusted marks an approved agent/LLM environment (trusted_environment).
+	Trusted bool
 }
 
-// CanAccessProject reports whether the principal is allowed to access the given project.
+func matchesAny(list []string, v string) bool {
+	return slices.Contains(list, "*") || slices.Contains(list, v)
+}
+
+// Can reports whether some grant allows capability c in workspace and project.
+// An empty project means a workspace-level operation (e.g. wiki articles).
+func (p *Principal) Can(c Capability, workspace, project string) bool {
+	if p == nil {
+		return false
+	}
+	for _, g := range p.Grants {
+		if (g.Workspace == "*" || g.Workspace == workspace) && g.Role.Allows(c) &&
+			(project == "" || matchesAny(g.Projects, project)) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanAny reports whether capability c is allowed in at least one workspace.
+func (p *Principal) CanAny(c Capability) bool {
+	if p == nil {
+		return false
+	}
+	for _, g := range p.Grants {
+		if g.Role.Allows(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// Scopes returns the workspaces and projects where capability c is allowed.
+func (p *Principal) Scopes(c Capability) []Scope {
+	if p == nil {
+		return nil
+	}
+	var out []Scope
+	for _, g := range p.Grants {
+		if g.Role.Allows(c) {
+			out = append(out, Scope{Workspace: g.Workspace, Projects: g.Projects})
+		}
+	}
+	return out
+}
+
+// CanAccessProject reports whether the principal can read the given project in any workspace.
+// Deprecated: use Can, which also checks the workspace.
 func (p *Principal) CanAccessProject(project string) bool {
 	if p == nil {
 		return false
 	}
-	if slices.Contains(p.Projects, "*") {
-		return true
+	for _, g := range p.Grants {
+		if g.Role.Allows(CapRead) && matchesAny(g.Projects, project) {
+			return true
+		}
 	}
-	return slices.Contains(p.Projects, project)
+	return false
+}
+
+func buildGrants(role Role, workspaces, projects []string, extra []config.GrantConfig) ([]Grant, Role) {
+	if len(workspaces) == 0 {
+		workspaces = []string{"default"}
+	}
+	if len(projects) == 0 {
+		projects = []string{"*"}
+	}
+	grants := make([]Grant, 0, len(workspaces)+len(extra))
+	for _, ws := range workspaces {
+		grants = append(grants, Grant{Workspace: ws, Role: role, Projects: projects})
+	}
+	maxRole := role
+	for _, g := range extra {
+		gp := g.Projects
+		if len(gp) == 0 {
+			gp = []string{"*"}
+		}
+		grants = append(grants, Grant{Workspace: g.Workspace, Role: Role(g.Role), Projects: gp})
+		if Role(g.Role).Level() > maxRole.Level() {
+			maxRole = Role(g.Role)
+		}
+	}
+	return grants, maxRole
 }
 
 type contextKey struct{}
@@ -75,6 +208,26 @@ type tokenEntry struct {
 	hashBytes []byte
 	role      Role
 	projects  []string
+	grants    []Grant
+	trusted   bool
+}
+
+func (e tokenEntry) principal() *Principal {
+	return &Principal{
+		TokenID:  e.id,
+		Name:     e.name,
+		Role:     e.role,
+		Projects: e.projects,
+		Grants:   e.grants,
+		Trusted:  e.trusted,
+	}
+}
+
+// AnonymousPrincipal is used when allow_anonymous_readonly is enabled:
+// read-only access to the default workspace.
+func AnonymousPrincipal() *Principal {
+	grants, _ := buildGrants(RoleReader, []string{"default"}, []string{"*"}, nil)
+	return &Principal{TokenID: "anonymous", Name: "anonymous", Role: RoleReader, Projects: []string{"*"}, Grants: grants}
 }
 
 // Authenticator validates HTTP Bearer tokens against configured token hashes.
@@ -91,12 +244,15 @@ func NewAuthenticator(cfg config.AuthConfig) (*Authenticator, error) {
 		if err != nil {
 			return nil, err
 		}
+		grants, maxRole := buildGrants(Role(t.Role), t.Workspaces, t.Projects, t.Grants)
 		entries = append(entries, tokenEntry{
 			id:        t.ID,
 			name:      t.Name,
 			hashBytes: hb,
-			role:      Role(t.Role),
+			role:      maxRole,
 			projects:  t.Projects,
+			grants:    grants,
+			trusted:   t.TrustedEnvironment,
 		})
 	}
 	return &Authenticator{
@@ -110,12 +266,7 @@ func (a *Authenticator) AuthenticateToken(rawToken string) (*Principal, bool) {
 	sum := sha256.Sum256([]byte(rawToken))
 	for _, entry := range a.tokens {
 		if len(entry.hashBytes) == len(sum) && subtle.ConstantTimeCompare(entry.hashBytes, sum[:]) == 1 {
-			return &Principal{
-				TokenID:  entry.id,
-				Name:     entry.name,
-				Role:     entry.role,
-				Projects: entry.projects,
-			}, true
+			return entry.principal(), true
 		}
 	}
 	return nil, false
@@ -127,12 +278,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		authHeader := r.Header.Get("Authorization")
 		if authHeader == "" {
 			if a.allowAnonymousReadonly {
-				p := &Principal{
-					TokenID:  "anonymous",
-					Name:     "anonymous",
-					Role:     RoleReadOnly,
-					Projects: []string{"*"},
-				}
+				p := AnonymousPrincipal()
 				next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
 				return
 			}

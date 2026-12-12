@@ -3,8 +3,14 @@
 A Go MCP server for centrally managing Agent Skills across projects and AI agents (Hermes, Pi, Kiro, etc.) and synthesizing them into a 3-layer LLM Wiki (`Raw Sources` / `Wiki` / `Published Skills`).
 
 ## Features
-- **MCP over Streamable HTTP** (`github.com/modelcontextprotocol/go-sdk`) + Bearer Token RBAC (`readonly`, `editor`, `admin`) & project ACLs
-- **22 MCP Tools + MCP Resources + SEP-2640 (`io.modelcontextprotocol/skills`)**
+- **MCP over Streamable HTTP** (`github.com/modelcontextprotocol/go-sdk`) + Bearer Token RBAC (`reader` < `contributor` < `editor` < `reviewer` < `publisher` < `admin`)
+- **Workspaces** for information separation (personal / corporate / customer …), per-workspace grants, and trusted-agent-only workspaces
+- **Knowledge domains** (hierarchy, aliases, multiple domains per skill) and skill types (procedure, troubleshooting, policy, prerequisite, …)
+- **Context Resolver** (`context_resolve`): the policies, prerequisites, skills, wiki articles, and experiences for a task, with reasons
+- **MCP tool prerequisites** (`skill_resolve_for_tool`, `prerequisite_ack`), policy approval and priority, dependency resolution with cycle detection
+- **Experiences**: agents record what they learned; reviewers verify it
+- **49 MCP Tools** (shown per role) + MCP Resources + **Skills Extension SEP-2640** (`skills/list`, `skills/get`, `resources/directory/read`)
+- **Bootstrap Skills** embedded in the binary (`skill-wiki-mcp bootstrap-skills -dir .claude/skills`)
 - **SQLite WAL + FTS5 `trigram`** full-text search for Japanese & English (Pure Go `modernc.org/sqlite`, `CGO_ENABLED=0`)
 - **Transactional LLM Wiki Ingestion** (`ingest_begin`, `ingest_context`, `ingest_commit`, `ingest_abort`) with optimistic revision locking and conflict review queue
 - **Git-backed 3-layer storage** (`raw/skills/`, `wiki/`, `published/skills/`)
@@ -42,6 +48,11 @@ go build -o skill-wiki-mcp.exe ./cmd/skill-wiki-mcp
 ./skill-wiki-mcp push -dir . -project my-app -url http://127.0.0.1:8080/mcp -token "$SKILL_WIKI_TOKEN"
 ```
 
+### Install Bootstrap Skills for an Agent
+```bash
+./skill-wiki-mcp bootstrap-skills -dir .claude/skills   # or .agents/skills, .kiro/skills, .pi/skills
+```
+
 ### Build Release Packages
 ```bash
 VERSION=v0.4.0 ./scripts/package.sh
@@ -50,6 +61,8 @@ VERSION=v0.4.0 ./scripts/package.sh
 
 See:
 - [docs/usage-guide.md](docs/usage-guide.md) — Step-by-step usage guide (Japanese)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md), [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md), [docs/SECURITY.md](docs/SECURITY.md) — Design and reference (Japanese)
+- [docs/SKILLS_EXTENSION.md](docs/SKILLS_EXTENSION.md), [docs/WIKI_SCHEMA.md](docs/WIKI_SCHEMA.md), [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md), [docs/TEST_REPORT.md](docs/TEST_REPORT.md)
 - [deploy/caddy/README.md](deploy/caddy/README.md) — One-command Docker Compose / Ubuntu + Caddy deployment
 - [deploy/mcp-clients/README.md](deploy/mcp-clients/README.md) — MCP client setup (Hermes, Pi, Kiro)
 - [docs/backup-restore.md](docs/backup-restore.md) — Backup and restore instructions

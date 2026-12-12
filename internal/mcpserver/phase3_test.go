@@ -50,7 +50,7 @@ func TestPhase3SkillLifecycleAndPublish(t *testing.T) {
 		Description:      "Kubernetes rollout safety check v2",
 		Changelog:        "Added canary health verification",
 		Files: []mcpserver.FileInput{
-			{Path: "SKILL.md", Content: "# K8s Rollout v2\nCheck canary metrics and rollout status."},
+			{Path: "SKILL.md", Content: "---\nname: k8s-rollout\ndescription: Check canary metrics and rollout status.\n---\n# K8s Rollout v2\nCheck canary metrics and rollout status."},
 		},
 	})
 	if isErr || updOut.NewVersion != "2.0.0" || updOut.Revision != 2 {

@@ -36,6 +36,8 @@ type StagedOperation struct {
 	RelatedSlugs     []string              `json:"related_slugs"`
 	ExpectedRevision int                   `json:"expected_revision"`
 	IsUpdate         bool                  `json:"is_update"`
+	Domains          []string              `json:"domains,omitempty"`
+	Author           string                `json:"author,omitempty"`
 }
 
 // ConflictInput describes a contradiction detected by the AI agent during ingest.
@@ -69,13 +71,18 @@ func NewManager(dataDir string, st *store.Store, repo *storage.Repo) (*Manager, 
 }
 
 // Begin starts a new transactional ingest session and returns its ID, expiry, and SCHEMA.md content.
-func (m *Manager) Begin(ctx context.Context, skillIDs []string, agentName string, ttlSeconds int) (string, time.Time, string, error) {
+// All skills must belong to workspace: knowledge is never merged across workspaces.
+func (m *Manager) Begin(ctx context.Context, skillIDs []string, agentName string, ttlSeconds int, workspace, tokenID string) (string, time.Time, string, error) {
 	if len(skillIDs) == 0 {
 		return "", time.Time{}, "", errors.New("skill_ids must not be empty")
 	}
 	for _, sid := range skillIDs {
-		if _, err := m.store.GetSkillByID(ctx, sid); err != nil {
+		sk, err := m.store.GetSkillByID(ctx, sid)
+		if err != nil {
 			return "", time.Time{}, "", fmt.Errorf("skill %q: %w", sid, err)
+		}
+		if sk.Workspace != workspace {
+			return "", time.Time{}, "", fmt.Errorf("skill %q is not in workspace %q: an ingest session works inside one workspace", sid, workspace)
 		}
 	}
 
@@ -89,7 +96,7 @@ func (m *Manager) Begin(ctx context.Context, skillIDs []string, agentName string
 		return "", time.Time{}, "", err
 	}
 
-	if err := m.store.CreateIngestSession(ctx, ingestID, agentName, skillIDs, stagingDir, expiresAt); err != nil {
+	if err := m.store.CreateIngestSession(ctx, ingestID, agentName, skillIDs, stagingDir, expiresAt, workspace, tokenID); err != nil {
 		_ = os.RemoveAll(stagingDir)
 		return "", time.Time{}, "", err
 	}
@@ -176,14 +183,18 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 		wikiID := uuid.NewString()
 		if op.IsUpdate {
 			existing, _, _, err := m.store.GetWikiArticleBySlug(ctx, op.Slug)
-			if err != nil {
-				return nil, "", fmt.Errorf("lookup wiki %q for update: %w", op.Slug, err)
+			if err != nil || existing.Workspace != sess.Workspace {
+				return nil, "", fmt.Errorf("lookup wiki %q for update: %w", op.Slug, store.ErrNotFound)
 			}
 			wikiID = existing.ID
 		}
 		slugToWikiID[op.Slug] = wikiID
 
 		for _, ref := range op.SourceRefs {
+			sk, err := m.store.GetSkillByID(ctx, ref.SkillID)
+			if err != nil || sk.Workspace != sess.Workspace {
+				return nil, "", fmt.Errorf("source skill %q is not in workspace %q", ref.SkillID, sess.Workspace)
+			}
 			ver, _, err := m.store.GetSkillVersion(ctx, ref.SkillID, ref.SkillVersion)
 			if err == nil {
 				rawPaths[ref.SkillID+":"+ref.SkillVersion] = ver.StoragePath
@@ -197,6 +208,7 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 		batch = append(batch, store.SaveWikiParams{
 			Article: store.WikiArticle{
 				ID:          wikiID,
+				Workspace:   sess.Workspace,
 				Slug:        op.Slug,
 				Title:       op.Title,
 				Category:    catSlug,
@@ -209,6 +221,9 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 			RelatedSlugs:     op.RelatedSlugs,
 			ExpectedRevision: op.ExpectedRevision,
 			IsUpdate:         op.IsUpdate,
+			Domains:          op.Domains,
+			Author:           op.Author,
+			Note:             "ingest " + ingestID,
 		})
 	}
 
@@ -218,7 +233,7 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 		wID, ok := slugToWikiID[c.WikiSlug]
 		if !ok {
 			existing, _, _, err := m.store.GetWikiArticleBySlug(ctx, c.WikiSlug)
-			if err != nil {
+			if err != nil || existing.Workspace != sess.Workspace {
 				return nil, "", fmt.Errorf("conflict references unknown wiki slug %q", c.WikiSlug)
 			}
 			wID = existing.ID
@@ -269,6 +284,13 @@ func (m *Manager) Commit(ctx context.Context, ingestID, commitMsg string, confli
 	_ = m.store.UpdateIngestSessionStatus(ctx, ingestID, "committed")
 	m.cleanupStaging(ingestID, sess.StagingDir)
 	return savedIDs, commitHash, nil
+}
+
+// StagedOps returns the operations staged so far in an ingest session.
+func (m *Manager) StagedOps(ingestID, stagingDir string) []StagedOperation {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]StagedOperation(nil), m.loadOpsLocked(ingestID, stagingDir)...)
 }
 
 // Abort cancels an active ingest session and discards all staged changes.

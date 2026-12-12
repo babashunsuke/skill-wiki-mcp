@@ -118,12 +118,7 @@ func (sm *SessionManager) AuthenticateRequest(r *http.Request) (*Principal, bool
 	}
 	for _, entry := range sm.auth.tokens {
 		if entry.id == fields[0] && len(entry.hashBytes) == len(hashBytes) && hmac.Equal(entry.hashBytes, hashBytes) {
-			return &Principal{
-				TokenID:  entry.id,
-				Name:     entry.name,
-				Role:     entry.role,
-				Projects: entry.projects,
-			}, true, true
+			return entry.principal(), true, true
 		}
 	}
 	return nil, false, false
@@ -135,7 +130,7 @@ func (sm *SessionManager) UIMiddleware(next http.Handler) http.Handler {
 		p, ok, viaCookie := sm.AuthenticateRequest(r)
 		if !ok {
 			if sm.auth.allowAnonymousReadonly && r.Method == http.MethodGet {
-				anon := &Principal{TokenID: "anonymous", Name: "anonymous", Role: RoleReadOnly, Projects: []string{"*"}}
+				anon := AnonymousPrincipal()
 				next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), anon)))
 				return
 			}

@@ -9,19 +9,20 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/syun/skill-wiki-mcp/internal/auth"
 	"github.com/syun/skill-wiki-mcp/internal/security"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 )
 
 func (s *Server) registerResources() {
-	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
+	s.addResourceTemplate(&mcp.ResourceTemplate{
 		Name:        "skill_file",
 		Title:       "Skill File Resource",
 		Description: "Read SKILL.md or related files for a registered skill using skill://{project}/{slug}/{path}",
 		URITemplate: "skill://{project}/{slug}/{+path}",
 	}, s.handleReadSkillResource)
 
-	s.mcpServer.AddResource(&mcp.Resource{
+	s.addResource(&mcp.Resource{
 		URI:         "wiki://schema",
 		Name:        "wiki_schema",
 		Title:       "Wiki SCHEMA.md",
@@ -29,7 +30,7 @@ func (s *Server) registerResources() {
 		MIMEType:    "text/markdown",
 	}, s.handleReadWikiStaticResource)
 
-	s.mcpServer.AddResource(&mcp.Resource{
+	s.addResource(&mcp.Resource{
 		URI:         "wiki://index",
 		Name:        "wiki_index",
 		Title:       "Wiki index.md",
@@ -37,7 +38,7 @@ func (s *Server) registerResources() {
 		MIMEType:    "text/markdown",
 	}, s.handleReadWikiStaticResource)
 
-	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
+	s.addResourceTemplate(&mcp.ResourceTemplate{
 		Name:        "wiki_article",
 		Title:       "Wiki Article",
 		Description: "Read a Wiki knowledge article using wiki://article/{slug}",
@@ -47,19 +48,21 @@ func (s *Server) registerResources() {
 }
 
 func (s *Server) handleReadWikiStaticResource(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	if _, err := requireRead(ctx); err != nil {
+	principal, err := requireRead(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var file string
+	var data []byte
 	switch req.Params.URI {
 	case "wiki://schema":
-		file = "SCHEMA.md"
+		data, err = s.repo.ReadRepoFile("SCHEMA.md")
 	case "wiki://index":
-		file = "index.md"
+		var text string
+		text, err = s.renderScopedWikiFile(ctx, principal, "index.md")
+		data = []byte(text)
 	default:
 		return nil, errors.New("unknown wiki resource URI")
 	}
-	data, err := s.repo.ReadRepoFile(file)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +76,8 @@ func (s *Server) handleReadWikiStaticResource(ctx context.Context, req *mcp.Read
 }
 
 func (s *Server) handleReadWikiArticleResource(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	if _, err := requireRead(ctx); err != nil {
+	principal, err := requireRead(ctx)
+	if err != nil {
 		return nil, err
 	}
 	u, err := url.Parse(req.Params.URI)
@@ -81,9 +85,9 @@ func (s *Server) handleReadWikiArticleResource(ctx context.Context, req *mcp.Rea
 		return nil, errors.New("invalid wiki article URI")
 	}
 	slug := security.Slugify(strings.TrimPrefix(u.Path, "/"))
-	art, _, _, err := s.store.GetWikiArticleBySlug(ctx, slug)
+	art, _, _, err := s.visibleWiki(ctx, principal, auth.CapRead, slug, "")
 	if err != nil {
-		return nil, err
+		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	}
 	data, err := s.repo.ReadRepoFile(art.StoragePath)
 	if err != nil {
@@ -121,22 +125,13 @@ func (s *Server) handleReadSkillResource(ctx context.Context, req *mcp.ReadResou
 	slug := security.Slugify(parts[0])
 	relPath := parts[1]
 
-	if !principal.CanAccessProject(project) {
-		return nil, errors.New("permission denied: project access restricted")
-	}
-
 	sk, err := s.store.GetSkillByProjectAndSlug(ctx, project, slug)
-	if err != nil {
-		return nil, err
+	if err != nil || !s.allowed(ctx, principal, auth.CapRead, sk.Workspace, sk.Project) {
+		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	}
-	ver, _, err := s.store.GetSkillVersion(ctx, sk.ID, "")
+	data, err := s.readServedSkillFile(ctx, *sk, relPath)
 	if err != nil {
-		return nil, err
-	}
-
-	data, err := s.repo.ReadSkillFile(ver.StoragePath, relPath)
-	if err != nil {
-		return nil, err
+		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	}
 
 	rc := &mcp.ResourceContents{
@@ -152,4 +147,16 @@ func (s *Server) handleReadSkillResource(ctx context.Context, req *mcp.ReadResou
 	return &mcp.ReadResourceResult{
 		Contents: []*mcp.ResourceContents{rc},
 	}, nil
+}
+
+func (s *Server) addResource(r *mcp.Resource, h mcp.ResourceHandler) {
+	for _, srv := range s.servers {
+		srv.AddResource(r, h)
+	}
+}
+
+func (s *Server) addResourceTemplate(t *mcp.ResourceTemplate, h mcp.ResourceHandler) {
+	for _, srv := range s.servers {
+		srv.AddResourceTemplate(t, h)
+	}
 }
