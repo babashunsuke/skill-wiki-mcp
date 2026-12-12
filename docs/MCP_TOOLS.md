@@ -135,7 +135,7 @@
 | ツール | ロール | 説明 |
 |---|---|---|
 | `server_status` | reader | 稼働状況、件数（見える範囲） |
-| `server_capabilities` | reader | 対応仕様、SDK、自分のロールと Workspace、Skill 種別 |
+| `server_capabilities` | reader | サーバーのバージョン（ビルドしたときの `git describe`）、対応仕様、SDK、自分のロールと Workspace、Skill 種別 |
 | `project_list` / `category_list` | reader | 互換用 |
 
 ## Resources

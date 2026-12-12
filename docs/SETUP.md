@@ -35,6 +35,8 @@ systemctl status skill-wiki-mcp
 curl -s http://127.0.0.1:8080/healthz    # ポートを変えたときはその番号
 ```
 
+動いているバージョンは `skill-wiki-mcp -version` か、起動ログの `"version"` で分かります。
+
 設定の不備で失敗したサービスは再起動を繰り返しません。直したら `sudo systemctl restart skill-wiki-mcp` を実行してください。
 
 ## 4. MCP クライアントに追加する

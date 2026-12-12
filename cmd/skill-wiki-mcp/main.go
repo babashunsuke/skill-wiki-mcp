@@ -23,6 +23,7 @@ import (
 	"github.com/syun/skill-wiki-mcp/internal/mcpserver"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
 	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/syun/skill-wiki-mcp/internal/version"
 	"github.com/syun/skill-wiki-mcp/migrations"
 )
 
@@ -78,8 +79,13 @@ func run(logger *slog.Logger, args []string) error {
 	configPath := fs.String("config", os.Getenv("SKILL_WIKI_CONFIG"), "Path to YAML config file")
 	listenAddr := fs.String("listen", "", "Override server.listen_addr")
 	dataDir := fs.String("data-dir", "", "Override server.data_dir")
+	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		fmt.Println(version.String())
+		return nil
 	}
 	if fs.NArg() > 0 {
 		if fs.Arg(0) == "push" || fs.Arg(0) == "bootstrap-skills" || fs.Arg(0) == "token" {
@@ -172,7 +178,7 @@ func run(logger *slog.Logger, args []string) error {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("starting skill-wiki-mcp", "listen_addr", ln.Addr().String(), "data_dir", cfg.Server.DataDir)
+		logger.Info("starting skill-wiki-mcp", "version", version.String(), "listen_addr", ln.Addr().String(), "data_dir", cfg.Server.DataDir)
 		serveErr <- httpSrv.Serve(ln)
 	}()
 

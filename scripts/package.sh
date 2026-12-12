@@ -34,7 +34,7 @@ package_target() {
 
   echo "Building $goos/$goarch..."
   mkdir -p "$stage/deploy/mcp-clients" "$stage/docs" "$stage/bootstrap-skills"
-  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$stage/skill-wiki-mcp${ext}" ./cmd/skill-wiki-mcp
+  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w -X github.com/syun/skill-wiki-mcp/internal/version.version=$VERSION" -o "$stage/skill-wiki-mcp${ext}" ./cmd/skill-wiki-mcp
 
   cp README.md LICENSE "$NOTICES_FILE" "$stage/"
   cp deploy/config.example.yaml "$stage/deploy/"

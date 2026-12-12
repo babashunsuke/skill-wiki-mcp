@@ -42,6 +42,11 @@ rc=0; "${AS_SVC[@]}" /usr/bin/skill-wiki-mcp -config "$bad" -listen 127.0.0.1:18
 [ "$rc" = 78 ] || { cat /tmp/bad.log; fail "placeholder token_hash: want exit 78, got $rc"; }
 grep -q '^setup: ' /tmp/bad.log || { cat /tmp/bad.log; fail "no setup steps printed"; }
 [ ! -e /var/lib/skill-wiki-mcp/db ] || fail "bad config must not create the database"
+echo "version: $(/usr/bin/skill-wiki-mcp -version)"
+pkgver="$(dpkg-query -W -f '${Version}' skill-wiki-mcp)"
+binver="$(/usr/bin/skill-wiki-mcp -version)"
+# Same build: the binary reports the git describe the package version came from.
+[ "$binver" != dev ] && [ "${binver%%[-+~]*}" = "${pkgver%%[-+~]*}" ] || fail "-version $binver does not match package $pkgver"
 "${AS_SVC[@]}" /usr/bin/skill-wiki-mcp -config /etc/skill-wiki-mcp/config.yaml -listen 127.0.0.1:18080 >/tmp/run.log 2>&1 &
 pid=$!
 for _ in $(seq 1 50); do

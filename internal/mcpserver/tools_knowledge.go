@@ -13,6 +13,7 @@ import (
 
 	"github.com/syun/skill-wiki-mcp/internal/auth"
 	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/syun/skill-wiki-mcp/internal/version"
 )
 
 // ---- Workspaces ----
@@ -718,7 +719,7 @@ func (s *Server) handleServerCapabilities(ctx context.Context, _ *mcp.CallToolRe
 	}
 	var out ServerCapabilitiesOutput
 	out.Service = "skill-wiki-mcp"
-	out.Version = serverVersion
+	out.Version = version.String()
 	out.MCPSDK = "github.com/modelcontextprotocol/go-sdk v1.9.1"
 	out.SkillsExtension.ID = sep2640ExtensionID
 	out.SkillsExtension.Spec = "SEP-2640 (Final); ext-skills specification/beta"

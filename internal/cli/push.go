@@ -18,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/syun/skill-wiki-mcp/internal/mcpserver"
+	"github.com/syun/skill-wiki-mcp/internal/version"
 )
 
 var defaultSkillRoots = []string{
@@ -218,7 +219,7 @@ func RunPush(args []string) error {
 	httpClient := &http.Client{
 		Transport: &bearerRT{token: *token, base: http.DefaultTransport},
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "skill-wiki-cli", Version: "0.5.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "skill-wiki-cli", Version: version.String()}, nil)
 	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
 		Endpoint:   *endpoint,
 		HTTPClient: httpClient,
