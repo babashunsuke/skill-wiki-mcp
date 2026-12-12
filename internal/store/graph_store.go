@@ -308,6 +308,121 @@ func (s *Store) ProposeFacts(ctx context.Context, workspace string, inputs []Fac
 	return s.proposeFacts(ctx, workspace, inputs, creator, "agent", acl)
 }
 
+// resolveEntityTx finds the entity ref names in workspace (by ID, then
+// same_as, then label/alias with a compatible class) or creates it as a
+// proposed entity. It is shared by ProposeFacts and CreateEntity.
+func (s *Store) resolveEntityTx(ctx context.Context, tx *sql.Tx, schema *ontology.Schema, workspace string, ref EntityRef, creator, origin string, acl *ACL, now time.Time) (*GraphEntity, EntityResolution, []string, error) {
+	var r EntityResolution
+	if ref.ID != "" {
+		e, err := scanEntity(tx.QueryRowContext(ctx, `SELECT `+entityCols+` FROM graph_entities WHERE id = ?`, ref.ID))
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (e.Workspace != workspace || !acl.Allows(e.Workspace, e.Project))) {
+			return nil, r, nil, fmt.Errorf("unknown entity %s", ref.ID)
+		}
+		if err != nil {
+			return nil, r, nil, err
+		}
+		if e.Status == GraphMerged {
+			return nil, r, nil, fmt.Errorf("entity %s was merged into %s", e.ID, e.MergedInto)
+		}
+		if e.Status == GraphRejected {
+			return nil, r, nil, fmt.Errorf("entity %s was rejected", e.ID)
+		}
+		r = EntityResolution{Ref: ref.ID, EntityID: e.ID}
+		return e, r, nil, nil
+	}
+	if ref.SameAs != "" {
+		e, err := scanEntity(tx.QueryRowContext(ctx, `SELECT `+entityCols+` FROM graph_entities WHERE workspace = ? AND same_as = ? AND status IN ('proposed','approved') LIMIT 1`, workspace, ref.SameAs))
+		if err == nil && acl.Allows(e.Workspace, e.Project) {
+			r = EntityResolution{Ref: ref.SameAs, EntityID: e.ID}
+			return e, r, nil, nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, r, nil, err
+		}
+	}
+	if strings.TrimSpace(ref.Label) == "" {
+		return nil, r, nil, fmt.Errorf("entity needs id or label")
+	}
+	matches, err := findByLabelTx(ctx, tx, workspace, append([]string{ref.Label, ref.LabelJA}, ref.Aliases...))
+	if err != nil {
+		return nil, r, nil, err
+	}
+	var visible []*GraphEntity
+	for _, m := range matches {
+		if acl.Allows(m.Workspace, m.Project) {
+			visible = append(visible, m)
+		}
+	}
+	var compatible []*GraphEntity
+	var others []string
+	for _, m := range visible {
+		if ref.Class == "" || schema.IsSubClassOf(m.Class, ref.Class) || schema.IsSubClassOf(ref.Class, m.Class) {
+			compatible = append(compatible, m)
+		} else {
+			others = append(others, fmt.Sprintf("%s (%s)", m.ID, m.Class))
+		}
+	}
+	if len(compatible) == 1 {
+		e := compatible[0]
+		r = EntityResolution{Ref: ref.Label, EntityID: e.ID, Candidates: others}
+		return e, r, nil, addAliasesTx(ctx, tx, e.ID, append([]string{ref.LabelJA}, ref.Aliases...))
+	}
+	if len(compatible) > 1 {
+		var ids []string
+		for _, c := range compatible {
+			ids = append(ids, c.ID)
+		}
+		return nil, r, nil, fmt.Errorf("label %q is ambiguous: %s; pass the entity id", ref.Label, strings.Join(ids, ", "))
+	}
+	if ref.Class == "" {
+		return nil, r, nil, fmt.Errorf("new entity %q needs a class", ref.Label)
+	}
+	cl, ok := schema.Classes[ref.Class]
+	if !ok {
+		return nil, r, nil, fmt.Errorf("unknown class %s", ref.Class)
+	}
+	var warns []string
+	if cl.Status == ontology.StatusDeprecated {
+		return nil, r, nil, fmt.Errorf("class %s is deprecated (use %s)", ref.Class, cl.ReplacedBy)
+	}
+	if ref.Project != "" {
+		// Read through tx: the store has a single connection, which tx holds.
+		var ws string
+		err := tx.QueryRowContext(ctx, `SELECT workspace FROM projects WHERE name = ?`, ref.Project).Scan(&ws)
+		if err != nil || ws != workspace {
+			return nil, r, nil, fmt.Errorf("project %s is not in workspace %s", ref.Project, workspace)
+		}
+		if !acl.Allows(workspace, ref.Project) {
+			return nil, r, nil, fmt.Errorf("project %s is not accessible", ref.Project)
+		}
+	}
+	base := classLocal(ref.Class) + "/" + slugify(ref.Label)
+	key := base
+	for i := 2; ; i++ {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM graph_entities WHERE workspace = ? AND key = ?`, workspace, key).Scan(&n); err != nil {
+			return nil, r, nil, err
+		}
+		if n == 0 {
+			break
+		}
+		key = fmt.Sprintf("%s-%d", base, i)
+	}
+	e := &GraphEntity{ID: EntityID(workspace, key), Workspace: workspace, Project: ref.Project, Key: key, Class: ref.Class, Label: strings.TrimSpace(ref.Label),
+		LabelJA: ref.LabelJA, Description: ref.Description, Status: GraphProposed, Origin: origin, SameAs: ref.SameAs, CreatedBy: creator, CreatedAt: now, UpdatedAt: now}
+	if err := insertEntityTx(ctx, tx, e); err != nil {
+		return nil, r, nil, err
+	}
+	if err := addAliasesTx(ctx, tx, e.ID, append([]string{ref.LabelJA}, ref.Aliases...)); err != nil {
+		return nil, r, nil, err
+	}
+	if len(others) > 0 {
+		warns = append(warns, fmt.Sprintf("created %s; entities with the same label but another class exist: %s", e.ID, strings.Join(others, ", ")))
+	}
+	r = EntityResolution{Ref: ref.Label, EntityID: e.ID, Created: true, Candidates: others}
+	return e, r, warns, nil
+}
+
 func (s *Store) proposeFacts(ctx context.Context, workspace string, inputs []FactInput, creator, origin string, acl *ACL) (*ProposeResult, error) {
 	if len(inputs) == 0 {
 		return nil, fmt.Errorf("no facts")
@@ -330,115 +445,12 @@ func (s *Store) proposeFacts(ctx context.Context, workspace string, inputs []Fac
 		if e, ok := resolved[cacheKey]; ok {
 			return e, nil, nil
 		}
-		if ref.ID != "" {
-			e, err := scanEntity(tx.QueryRowContext(ctx, `SELECT `+entityCols+` FROM graph_entities WHERE id = ?`, ref.ID))
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && (e.Workspace != workspace || !acl.Allows(e.Workspace, e.Project))) {
-				return nil, nil, fmt.Errorf("unknown entity %s", ref.ID)
-			}
-			if err != nil {
-				return nil, nil, err
-			}
-			if e.Status == GraphMerged {
-				return nil, nil, fmt.Errorf("entity %s was merged into %s", e.ID, e.MergedInto)
-			}
-			if e.Status == GraphRejected {
-				return nil, nil, fmt.Errorf("entity %s was rejected", e.ID)
-			}
-			resolved[cacheKey] = e
-			res.Entities = append(res.Entities, EntityResolution{Ref: ref.ID, EntityID: e.ID})
-			return e, nil, nil
-		}
-		if ref.SameAs != "" {
-			e, err := scanEntity(tx.QueryRowContext(ctx, `SELECT `+entityCols+` FROM graph_entities WHERE workspace = ? AND same_as = ? AND status IN ('proposed','approved') LIMIT 1`, workspace, ref.SameAs))
-			if err == nil && acl.Allows(e.Workspace, e.Project) {
-				resolved[cacheKey] = e
-				res.Entities = append(res.Entities, EntityResolution{Ref: ref.SameAs, EntityID: e.ID})
-				return e, nil, nil
-			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return nil, nil, err
-			}
-		}
-		if strings.TrimSpace(ref.Label) == "" {
-			return nil, nil, fmt.Errorf("entity needs id or label")
-		}
-		matches, err := findByLabelTx(ctx, tx, workspace, append([]string{ref.Label, ref.LabelJA}, ref.Aliases...))
+		e, r, warns, err := s.resolveEntityTx(ctx, tx, schema, workspace, ref, creator, origin, acl, now)
 		if err != nil {
 			return nil, nil, err
 		}
-		var visible []*GraphEntity
-		for _, m := range matches {
-			if acl.Allows(m.Workspace, m.Project) {
-				visible = append(visible, m)
-			}
-		}
-		var compatible []*GraphEntity
-		var others []string
-		for _, m := range visible {
-			if ref.Class == "" || schema.IsSubClassOf(m.Class, ref.Class) || schema.IsSubClassOf(ref.Class, m.Class) {
-				compatible = append(compatible, m)
-			} else {
-				others = append(others, fmt.Sprintf("%s (%s)", m.ID, m.Class))
-			}
-		}
-		if len(compatible) == 1 {
-			e := compatible[0]
-			resolved[cacheKey] = e
-			res.Entities = append(res.Entities, EntityResolution{Ref: ref.Label, EntityID: e.ID, Candidates: others})
-			return e, nil, addAliasesTx(ctx, tx, e.ID, append([]string{ref.LabelJA}, ref.Aliases...))
-		}
-		if len(compatible) > 1 {
-			var ids []string
-			for _, c := range compatible {
-				ids = append(ids, c.ID)
-			}
-			return nil, nil, fmt.Errorf("label %q is ambiguous: %s; pass the entity id", ref.Label, strings.Join(ids, ", "))
-		}
-		if ref.Class == "" {
-			return nil, nil, fmt.Errorf("new entity %q needs a class", ref.Label)
-		}
-		cl, ok := schema.Classes[ref.Class]
-		if !ok {
-			return nil, nil, fmt.Errorf("unknown class %s", ref.Class)
-		}
-		var warns []string
-		if cl.Status == ontology.StatusDeprecated {
-			return nil, nil, fmt.Errorf("class %s is deprecated (use %s)", ref.Class, cl.ReplacedBy)
-		}
-		if ref.Project != "" {
-			ws, err := s.ProjectWorkspace(ctx, ref.Project)
-			if err != nil || ws != workspace {
-				return nil, nil, fmt.Errorf("project %s is not in workspace %s", ref.Project, workspace)
-			}
-			if !acl.Allows(workspace, ref.Project) {
-				return nil, nil, fmt.Errorf("project %s is not accessible", ref.Project)
-			}
-		}
-		base := classLocal(ref.Class) + "/" + slugify(ref.Label)
-		key := base
-		for i := 2; ; i++ {
-			var n int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM graph_entities WHERE workspace = ? AND key = ?`, workspace, key).Scan(&n); err != nil {
-				return nil, nil, err
-			}
-			if n == 0 {
-				break
-			}
-			key = fmt.Sprintf("%s-%d", base, i)
-		}
-		e := &GraphEntity{ID: EntityID(workspace, key), Workspace: workspace, Project: ref.Project, Key: key, Class: ref.Class, Label: strings.TrimSpace(ref.Label),
-			LabelJA: ref.LabelJA, Description: ref.Description, Status: GraphProposed, Origin: origin, SameAs: ref.SameAs, CreatedBy: creator, CreatedAt: now, UpdatedAt: now}
-		if err := insertEntityTx(ctx, tx, e); err != nil {
-			return nil, nil, err
-		}
-		if err := addAliasesTx(ctx, tx, e.ID, append([]string{ref.LabelJA}, ref.Aliases...)); err != nil {
-			return nil, nil, err
-		}
-		if len(others) > 0 {
-			warns = append(warns, fmt.Sprintf("created %s; entities with the same label but another class exist: %s", e.ID, strings.Join(others, ", ")))
-		}
 		resolved[cacheKey] = e
-		res.Entities = append(res.Entities, EntityResolution{Ref: ref.Label, EntityID: e.ID, Created: true, Candidates: others})
+		res.Entities = append(res.Entities, r)
 		return e, warns, nil
 	}
 

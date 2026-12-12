@@ -99,6 +99,7 @@ func New(cfg *config.Config, st *store.Store, repo *storage.Repo) (*Server, erro
 	s.registerExperienceTools()
 	s.registerOntologyTools()
 	s.registerGraphTools()
+	s.registerGraphEntityTools()
 	s.registerResources()
 
 	return s, nil

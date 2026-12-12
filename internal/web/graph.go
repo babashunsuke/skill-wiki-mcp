@@ -8,11 +8,15 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/syun/skill-wiki-mcp/internal/access"
 	"github.com/syun/skill-wiki-mcp/internal/auth"
@@ -26,6 +30,7 @@ func (h *Handler) registerGraphRoutes(mux *http.ServeMux, wrap func(http.Handler
 	mux.Handle("/ui/ontology/review", wrap(http.HandlerFunc(h.handleOntologyReview)))
 	mux.Handle("/ui/graph", wrap(http.HandlerFunc(h.handleGraph)))
 	mux.Handle("/ui/graph/entity", wrap(http.HandlerFunc(h.handleGraphEntity)))
+	mux.Handle("/ui/graph/entity/edit", wrap(http.HandlerFunc(h.handleGraphEntityEdit)))
 	mux.Handle("/ui/graph/fact", wrap(http.HandlerFunc(h.handleGraphFact)))
 	mux.Handle("/ui/graph/review", wrap(http.HandlerFunc(h.handleGraphReview)))
 }
@@ -344,9 +349,95 @@ func (h *Handler) handleGraphEntity(w http.ResponseWriter, r *http.Request) {
 	if schema != nil {
 		ancestors = schema.Ancestors(e.Class)
 	}
+	p, _ := auth.FromContext(r.Context())
+	var classes []string
+	if schema != nil {
+		for id, c := range schema.Classes {
+			if c.Status != ontology.StatusDeprecated {
+				classes = append(classes, id)
+			}
+		}
+		sort.Strings(classes)
+	}
 	h.render(w, "graph_entity", map[string]any{
 		"Title": e.Label, "Entity": e, "Out": out, "In": in, "Nodes": nodes, "Edges": edges, "RecordLink": link, "Ancestors": ancestors,
+		"CanEdit":  e.Status != store.GraphMerged && e.Status != store.GraphRejected && access.Allowed(r.Context(), h.store, p, auth.CapEdit, e.Workspace, e.Project),
+		"IsSystem": e.Origin == "system", "Classes": classes, "CSRFToken": csrfToken(r),
+		"UpdatedAt": e.UpdatedAt.Format(time.RFC3339Nano), "AliasText": strings.Join(e.Aliases, ", "),
 	})
+}
+
+// handleGraphEntityEdit applies the edit form of the entity page (editor).
+func (h *Handler) handleGraphEntityEdit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx := r.Context()
+	p, _ := auth.FromContext(ctx)
+	acl := access.ACL(ctx, h.store, p, auth.CapRead)
+	id := r.FormValue("id")
+	e, err := h.store.GetEntity(ctx, id, acl)
+	if err != nil || e.ID != id {
+		http.Error(w, "entity not found", http.StatusNotFound)
+		return
+	}
+	if !access.Allowed(ctx, h.store, p, auth.CapEdit, e.Workspace, e.Project) {
+		http.Error(w, "permission denied: editor role required", http.StatusForbidden)
+		return
+	}
+	split := func(v string) []string {
+		var out []string
+		for _, a := range strings.Split(v, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	field := func(name string) *string {
+		if _, ok := r.PostForm[name]; !ok {
+			return nil
+		}
+		v := r.PostForm.Get(name)
+		return &v
+	}
+	u := store.EntityUpdate{}
+	if e.Origin != "system" {
+		u.Label, u.LabelJA, u.Description, u.Class = field("label"), field("label_ja"), field("description"), field("class")
+	}
+	// The alias box holds the full list: diff it against the current aliases.
+	want := split(r.PostForm.Get("aliases"))
+	for _, a := range want {
+		if !slices.ContainsFunc(e.Aliases, func(x string) bool { return store.NormalizeLabel(x) == store.NormalizeLabel(a) }) {
+			u.AddAliases = append(u.AddAliases, a)
+		}
+	}
+	for _, a := range e.Aliases {
+		if !slices.ContainsFunc(want, func(x string) bool { return store.NormalizeLabel(x) == store.NormalizeLabel(a) }) {
+			u.RemoveAliases = append(u.RemoveAliases, a)
+		}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, r.PostForm.Get("if_updated_at")); err == nil {
+		u.IfUpdatedAt = &t
+	}
+	res, err := h.store.UpdateEntity(ctx, id, u, p.Name, acl)
+	if err != nil {
+		var ec *store.ErrEntityChange
+		switch {
+		case errors.As(err, &ec):
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		case errors.Is(err, store.ErrConflict):
+			http.Error(w, err.Error(), http.StatusConflict)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	if len(res.Changed) > 0 {
+		_ = h.store.RecordAudit(ctx, p.TokenID, string(p.Role), "ui_graph_update_entity", "graph_entity", id, "ok", map[string]any{"changed": res.Changed})
+	}
+	http.Redirect(w, r, "/ui/graph/entity?id="+url.QueryEscape(id), http.StatusSeeOther)
 }
 
 type explainRow struct {
@@ -650,6 +741,25 @@ const graphEntityHTML = `{{define "graph_entity"}}
 {{if .RecordLink}}<a href="{{.RecordLink}}">open {{.Entity.RefKind}}</a>{{end}}</p>
 {{if .Entity.Description}}<p>{{.Entity.Description}}</p>{{end}}
 {{if .Entity.Aliases}}<p>Synonyms: {{range .Entity.Aliases}}<span class="badge">{{.}}</span> {{end}}</p>{{end}}
+{{if .CanEdit}}
+<details><summary>Edit</summary>
+<form method="post" action="/ui/graph/entity/edit">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <input type="hidden" name="id" value="{{.Entity.ID}}">
+  <input type="hidden" name="if_updated_at" value="{{.UpdatedAt}}">
+  {{if .IsSystem}}
+  <p><small>This entity mirrors a {{.Entity.RefKind}}: change its name, description, or type there. Synonyms can be edited here.</small></p>
+  {{else}}
+  <p><label>Label <input name="label" value="{{.Entity.Label}}" required></label>
+     <label>Japanese label <input name="label_ja" value="{{.Entity.LabelJA}}"></label></p>
+  <p><label>Class <select name="class">{{range .Classes}}<option value="{{.}}" {{if eq . $.Entity.Class}}selected{{end}}>{{.}}</option>{{end}}</select></label></p>
+  <p><label>Description<br><textarea name="description" rows="3" cols="70">{{.Entity.Description}}</textarea></label></p>
+  {{end}}
+  <p><label>Synonyms (comma separated)<br><input name="aliases" value="{{.AliasText}}" size="70"></label></p>
+  <p><button type="submit">Save</button> <small>The ID does not change. A renamed entity keeps its old name as a synonym.</small></p>
+</form>
+</details>
+{{end}}
 <svg viewBox="0 0 680 460" width="100%" style="border:1px solid #e5e7eb;border-radius:6px;background:#fafafa;">
   {{range .Edges}}
   <line x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}" stroke="#9ca3af" {{if .Dashed}}stroke-dasharray="5,4"{{end}}/>
