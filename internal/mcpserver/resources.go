@@ -12,6 +12,7 @@ import (
 	"github.com/syun/skill-wiki-mcp/internal/auth"
 	"github.com/syun/skill-wiki-mcp/internal/security"
 	"github.com/syun/skill-wiki-mcp/internal/storage"
+	"github.com/syun/skill-wiki-mcp/internal/store"
 )
 
 func (s *Server) registerResources() {
@@ -45,6 +46,48 @@ func (s *Server) registerResources() {
 		URITemplate: "wiki://article/{slug}",
 		MIMEType:    "text/markdown",
 	}, s.handleReadWikiArticleResource)
+
+	s.addResourceTemplate(&mcp.ResourceTemplate{
+		Name:        "wiki_workspace_article",
+		Title:       "Wiki Article in a Workspace",
+		Description: "Read a Wiki article of a given workspace using wiki://workspace/{workspace}/article/{slug} (slugs are unique per workspace)",
+		URITemplate: "wiki://workspace/{workspace}/article/{slug}",
+		MIMEType:    "text/markdown",
+	}, s.handleReadWikiArticleResource)
+}
+
+// wikiURI is the resource URI of a wiki article: wiki://article/{slug} in the
+// default workspace (unchanged), wiki://workspace/{workspace}/article/{slug}
+// elsewhere, since slugs are unique per workspace.
+func wikiURI(workspace, slug string) string {
+	if workspace == "" || workspace == store.DefaultWorkspace {
+		return "wiki://article/" + slug
+	}
+	return "wiki://workspace/" + url.PathEscape(workspace) + "/article/" + slug
+}
+
+// parseWikiURI returns the workspace ("" = resolve among readable
+// workspaces) and slug of a wiki article URI.
+func parseWikiURI(uri string) (workspace, slug string, ok bool) {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "wiki" {
+		return "", "", false
+	}
+	path := strings.TrimPrefix(u.Path, "/")
+	switch u.Host {
+	case "article":
+		return "", security.Slugify(path), path != ""
+	case "workspace":
+		ws, rest, found := strings.Cut(path, "/article/")
+		if !found || ws == "" || rest == "" {
+			return "", "", false
+		}
+		if w, err := url.PathUnescape(ws); err == nil {
+			ws = w
+		}
+		return ws, security.Slugify(rest), true
+	}
+	return "", "", false
 }
 
 func (s *Server) handleReadWikiStaticResource(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
@@ -80,12 +123,11 @@ func (s *Server) handleReadWikiArticleResource(ctx context.Context, req *mcp.Rea
 	if err != nil {
 		return nil, err
 	}
-	u, err := url.Parse(req.Params.URI)
-	if err != nil || u.Scheme != "wiki" || u.Host != "article" {
+	ws, slug, ok := parseWikiURI(req.Params.URI)
+	if !ok {
 		return nil, errors.New("invalid wiki article URI")
 	}
-	slug := security.Slugify(strings.TrimPrefix(u.Path, "/"))
-	art, _, _, err := s.visibleWiki(ctx, principal, auth.CapRead, slug, "")
+	art, _, _, err := s.visibleWiki(ctx, principal, auth.CapRead, ws, slug, "")
 	if err != nil {
 		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	}

@@ -119,7 +119,7 @@ Phase 1〜6 をすべて実装しました。テスト結果は [TEST_REPORT.md]
 - Skills Extension の `cacheScope` は `private` にしました（結果が権限で変わるため）。
 
 ## 7. 今回対象外（既知の制限）
-- Wiki slug のグローバル一意性（§2-9）。
+- ~~Wiki slug のグローバル一意性（§2-9）~~ → migration 006 で Workspace ごとの一意性に変更済み。
 - サーバー側 LLM による自動 Wiki 化（オプション扱い）。
 - Hermes / Pi / Kiro との実機接続テスト。実環境がないため **未検証** として扱う。
 - 小規模ローカル LLM でのツール選択精度の検証（未検証）。

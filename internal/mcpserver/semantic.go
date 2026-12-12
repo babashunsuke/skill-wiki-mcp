@@ -252,7 +252,7 @@ func (s *Server) applyGraphToContext(ctx context.Context, p *auth.Principal, out
 	}
 	haveWiki := map[string]bool{}
 	for _, w := range out.Wiki {
-		haveWiki[w.Slug] = true
+		haveWiki[w.Workspace+"\x00"+w.Slug] = true
 	}
 	for _, r := range gc.Related {
 		ref := r.Entity.Ref
@@ -269,13 +269,19 @@ func (s *Server) applyGraphToContext(ctx context.Context, p *auth.Principal, out
 			}
 			have[id] = true
 			out.Skills = append(out.Skills, s.itemFor(*sk, "graph: "+r.Reason+" — "+strings.Join(r.Path, "; ")))
-		case strings.HasPrefix(ref, "wiki://article/"):
-			slug := strings.TrimPrefix(ref, "wiki://article/")
-			if haveWiki[slug] || len(out.Wiki) >= 5 {
+		case strings.HasPrefix(ref, "wiki://"):
+			ws, slug, ok := parseWikiURI(ref)
+			if !ok {
 				continue
 			}
-			haveWiki[slug] = true
-			out.Wiki = append(out.Wiki, ResolvedWiki{Slug: slug, Title: r.Entity.Label, URI: ref, Reason: "graph: " + r.Reason + " — " + strings.Join(r.Path, "; ")})
+			if ws == "" {
+				ws = store.DefaultWorkspace
+			}
+			if haveWiki[ws+"\x00"+slug] || len(out.Wiki) >= 5 {
+				continue
+			}
+			haveWiki[ws+"\x00"+slug] = true
+			out.Wiki = append(out.Wiki, ResolvedWiki{Slug: slug, Workspace: ws, Title: r.Entity.Label, URI: ref, Reason: "graph: " + r.Reason + " — " + strings.Join(r.Path, "; ")})
 		}
 	}
 	for _, c := range gc.Compatibility {

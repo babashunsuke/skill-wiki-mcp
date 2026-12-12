@@ -12,7 +12,7 @@ SQLite（modernc、CGO なし、WAL）を使います。マイグレーション
 | `skill_versions` | 不変バージョン（SHA-256、保存パス、SKILL.md 本文、タグなど） |
 | `skill_files` | バージョンごとのファイル（相対パス、SHA-256、サイズ、MIME） |
 | `skills_fts` | Skill の全文検索（trigram） |
-| `wiki_articles` | Wiki 記事（slug は全体で一意） |
+| `wiki_articles` | Wiki 記事（slug は Workspace ごとに一意。006 で変更） |
 | `wiki_sources` / `wiki_links` / `wiki_conflicts` | 出典、記事間リンク、矛盾 |
 | `wiki_fts` | Wiki の全文検索 |
 | `ingest_sessions` | Wiki 化セッション |
@@ -101,6 +101,15 @@ SQLite（modernc、CGO なし、WAL）を使います。マイグレーション
 - テスト `internal/store/migrate_test.go` で、v0.5 の DB（001 と 002 のみ）に 003 以降を適用してデータが残ること、2回適用しても変化しないことを確認しています。004 は追加のみ（新しいテーブルと `domains` への列追加）です。
 - 戻す場合は、移行前の DB とリポジトリのバックアップから復元してください（[backup-restore.md](backup-restore.md)）。003 を取り消すダウンマイグレーションはありません。
 
+## 006_wiki_slug_workspace（変更分）
+
+`wiki_articles` を作り直し、slug の一意性を **全体 → Workspace ごと**（`UNIQUE(workspace, slug)`）に変えました。`storage_path` にも一意制約を付け、2つの記事が Git の同じファイルを使わないようにしています。
+
+- SQLite は列の `UNIQUE` を外せないため、テーブルを作り直します。古いテーブルを消すと出典・リンク・リビジョン・ドメイン・矛盾の行が連鎖削除されるので、この移行だけ外部キーを無効にして実行します（ファイル先頭の `-- migrate: foreign_keys=off`）。コミット前に `PRAGMA foreign_key_check` で整合性を確かめ、問題があれば何も変えずに失敗します。終わったら外部キーを有効に戻します。
+- 本文を参照するトリガー（005 の wiki_articles / wiki_sources / wiki_links）は作り直します。
+- 既存の記事のパスはそのままです。新しい記事は、`default` Workspace では従来どおり `wiki/{category}/{slug}.md`、それ以外では `workspaces/{workspace}/wiki/{category}/{slug}.md` に置きます。
+- テスト `TestWikiSlugPerWorkspaceMigration` で、子テーブルの行が残ること、外部キーが有効に戻ること、トリガーが動くことを確かめています。
+
 ## 既知の制限
 
-- Wiki 記事の slug は全 Workspace で一意です（テーブルの作り直しが必要なため維持しました）。同じ slug を別 Workspace で使おうとすると、どの Workspace で使われているかは示さずに失敗します。
+- ~~Wiki 記事の slug が全 Workspace で一意~~ → 006 で解消。

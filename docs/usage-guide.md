@@ -172,7 +172,7 @@ AI エージェントに次のように指示します：
 | `/ui/skills` | Skills 一覧・全文検索・プロジェクト/カテゴリー絞り込み |
 | `/ui/skills/{id}` | `SKILL.md` 閲覧、登録元確認、バージョン履歴、公開/非公開切替（`admin`） |
 | `/ui/wiki` | Wiki 記事検索・一覧 |
-| `/ui/wiki/{slug}` | Wiki 記事閲覧、出典 Skill リンク、関連記事リンク |
+| `/ui/wiki/{slug}` | Wiki 記事閲覧、出典 Skill リンク、関連記事リンク。default 以外の Workspace は `?workspace=`。同じ slug が読める複数の Workspace にあれば選択画面を出す |
 | `/ui/conflicts` | 矛盾（コンフリクト）やリンク切れ等の整合性チェック結果 |
 
 ---

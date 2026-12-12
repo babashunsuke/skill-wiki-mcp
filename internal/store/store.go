@@ -75,21 +75,57 @@ func (s *Store) Migrate(ctx context.Context, migrationSQLs ...string) error {
 			continue
 		}
 
-		tx, err := s.db.BeginTx(ctx, nil)
+		if err := s.applyMigration(ctx, ver, sqlText); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fkOffMarker makes a migration run with foreign keys disabled, which SQLite
+// requires for table rebuilds (dropping the old table would otherwise
+// cascade-delete child rows). Foreign keys are checked before commit.
+const fkOffMarker = "-- migrate: foreign_keys=off"
+
+func (s *Store) applyMigration(ctx context.Context, ver int, sqlText string) error {
+	// Pin one connection: PRAGMA foreign_keys is per connection and cannot
+	// change inside a transaction.
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("migration %03d: %w", ver, err)
+	}
+	defer conn.Close()
+	fkOff := strings.HasPrefix(strings.TrimSpace(sqlText), fkOffMarker)
+	if fkOff {
+		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+			return fmt.Errorf("migration %03d: disable foreign keys: %w", ver, err)
+		}
+		defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys=ON`) }()
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration %d tx: %w", ver, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, sqlText); err != nil {
+		return fmt.Errorf("execute migration %03d: %w", ver, err)
+	}
+	if fkOff {
+		rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
 		if err != nil {
-			return fmt.Errorf("begin migration %d tx: %w", ver, err)
+			return fmt.Errorf("migration %03d: foreign key check: %w", ver, err)
 		}
-		if _, err := tx.ExecContext(ctx, sqlText); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("execute migration %03d: %w", ver, err)
+		bad := rows.Next()
+		rows.Close()
+		if bad {
+			return fmt.Errorf("migration %03d: foreign key check failed; nothing was changed", ver)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES (?)`, ver); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %03d: %w", ver, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %d: %w", ver, err)
-		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES (?)`, ver); err != nil {
+		return fmt.Errorf("record migration %03d: %w", ver, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %d: %w", ver, err)
 	}
 	return nil
 }
@@ -215,9 +251,10 @@ type SkillFile struct {
 
 // RelatedWikiRef summarizes a Wiki article linked to a skill.
 type RelatedWikiRef struct {
-	WikiID string `json:"wiki_id"`
-	Slug   string `json:"slug"`
-	Title  string `json:"title"`
+	WikiID    string `json:"wiki_id"`
+	Workspace string `json:"workspace,omitempty"`
+	Slug      string `json:"slug"`
+	Title     string `json:"title"`
 }
 
 // SkillSearchResult holds a single search hit for skill_search.

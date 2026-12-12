@@ -56,7 +56,7 @@
 | ツール | ロール | 説明 |
 |---|---|---|
 | `wiki_search` | reader | `workspace`、`domains` での絞り込みに対応 |
-| `wiki_read` | reader | 記事。`index.md` / `changelog.md` は呼び出し元の権限で作り直して返す |
+| `wiki_read` | reader | 記事。`index.md` / `changelog.md` は呼び出し元の権限で作り直して返す。slug は Workspace ごとに一意で、読める複数の Workspace に同じ slug があるときだけ `workspace` が必要（`wiki_update` / `wiki_related` / `wiki_history` も同じ） |
 | `wiki_create` / `wiki_update` | editor | 出典は同じ Workspace の Skill に限る。`domains`、`note` |
 | `wiki_related` | reader | 関連記事・関連 Skill（見えるもののみ） |
 | `wiki_lint` | reader | 壊れたリンク、出典不足、未解決の矛盾、古い参照 |
@@ -145,7 +145,8 @@
 | `skill://{project}/{slug}/{path}` | Skill のファイル。公開済みの Skill は公開バージョン、それ以外は有効バージョンを返す |
 | `wiki://schema` | SCHEMA.md |
 | `wiki://index` | 呼び出し元の権限で作った index |
-| `wiki://article/{slug}` | Wiki 記事 |
+| `wiki://article/{slug}` | Wiki 記事。読める Workspace のうち1つにしかない slug ならそれを返す。複数にあればエラー |
+| `wiki://workspace/{workspace}/article/{slug}` | Workspace を指定した Wiki 記事（slug は Workspace ごとに一意）。`default` 以外の記事の URI はこの形で返す |
 
 ## 互換性について
 

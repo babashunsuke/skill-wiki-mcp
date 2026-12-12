@@ -344,7 +344,7 @@ const ingestsHTML = `{{define "ingests"}}
   <thead><tr><th>Time</th><th>Workspace</th><th>Article</th><th>Rev</th><th>Author</th><th>Note</th></tr></thead>
   <tbody>
   {{range .Changes}}
-    <tr><td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td>{{.Workspace}}</td><td><a href="/ui/wiki/{{.Slug}}">{{.Title}}</a></td><td>{{.Revision}}</td><td>{{.Author}}</td><td>{{.Note}}</td></tr>
+    <tr><td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td>{{.Workspace}}</td><td><a href="{{wikiURL .Workspace .Slug}}">{{.Title}}</a></td><td>{{.Revision}}</td><td>{{.Author}}</td><td>{{.Note}}</td></tr>
   {{end}}
   </tbody>
 </table>

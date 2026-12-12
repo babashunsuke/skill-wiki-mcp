@@ -358,6 +358,10 @@ func (h *Handler) handleWikiMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if r.Method == http.MethodPost {
+		workspace := strings.TrimSpace(r.FormValue("workspace"))
+		if workspace == "" {
+			workspace = store.DefaultWorkspace
+		}
 		targetSlug := security.Slugify(r.FormValue("target_slug"))
 		sourceSlug := security.Slugify(r.FormValue("source_slug"))
 		mergedTitle := strings.TrimSpace(r.FormValue("title"))
@@ -367,7 +371,7 @@ func (h *Handler) handleWikiMerge(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "target_slug, source_slug, title, and content are required", http.StatusBadRequest)
 			return
 		}
-		art, refs, err := h.store.MergeWikiArticles(ctx, targetSlug, sourceSlug, mergedTitle, mergedSummary, mergedContent)
+		art, refs, err := h.store.MergeWikiArticles(ctx, workspace, targetSlug, sourceSlug, mergedTitle, mergedSummary, mergedContent)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -395,17 +399,25 @@ func (h *Handler) handleWikiMerge(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_ = h.store.RecordAudit(ctx, p.TokenID, string(p.Role), "ui_wiki_merge", "wiki", art.ID, "ok", map[string]string{"target": targetSlug, "source": sourceSlug})
-		http.Redirect(w, r, "/ui/wiki/"+art.Slug, http.StatusSeeOther)
+		http.Redirect(w, r, wikiPageURL(art.Workspace, art.Slug), http.StatusSeeOther)
 		return
 	}
 
 	articles, _ := h.store.ListAllWikiArticles(ctx)
-	targetSlug := security.Slugify(r.URL.Query().Get("target"))
-	sourceSlug := security.Slugify(r.URL.Query().Get("source"))
+	// Options are "<workspace>:<slug>": slugs are unique per workspace only.
+	parse := func(v string) (string, string) {
+		ws, slug, ok := strings.Cut(v, ":")
+		if !ok {
+			return store.DefaultWorkspace, security.Slugify(v)
+		}
+		return ws, security.Slugify(slug)
+	}
+	targetWS, targetSlug := parse(r.URL.Query().Get("target"))
+	sourceWS, sourceSlug := parse(r.URL.Query().Get("source"))
 	var targetArt, sourceArt *store.WikiArticle
 	var targetContent, sourceContent string
 	if targetSlug != "" {
-		if a, _, _, err := h.store.GetWikiArticleBySlug(ctx, targetSlug); err == nil {
+		if a, _, _, err := h.store.GetWikiArticleBySlug(ctx, targetWS, targetSlug); err == nil {
 			targetArt = a
 			if b, rErr := h.repo.ReadRepoFile(a.StoragePath); rErr == nil {
 				targetContent = string(b)
@@ -413,7 +425,7 @@ func (h *Handler) handleWikiMerge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if sourceSlug != "" {
-		if a, _, _, err := h.store.GetWikiArticleBySlug(ctx, sourceSlug); err == nil {
+		if a, _, _, err := h.store.GetWikiArticleBySlug(ctx, sourceWS, sourceSlug); err == nil {
 			sourceArt = a
 			if b, rErr := h.repo.ReadRepoFile(a.StoragePath); rErr == nil {
 				sourceContent = string(b)
@@ -490,12 +502,12 @@ const wikiMergeHTML = `{{define "wiki_merge"}}
 <form method="get" action="/ui/wiki-merge">
   <label>Target (keep):
     <select name="target">
-      {{range .Articles}}<option value="{{.Slug}}" {{if and $.Target (eq $.Target.Slug .Slug)}}selected{{end}}>{{.Slug}} ({{.Title}})</option>{{end}}
+      {{range .Articles}}<option value="{{.Workspace}}:{{.Slug}}" {{if and $.Target (eq $.Target.ID .ID)}}selected{{end}}>{{.Workspace}} / {{.Slug}} ({{.Title}})</option>{{end}}
     </select>
   </label>
   <label>Source (archive after merge):
     <select name="source">
-      {{range .Articles}}<option value="{{.Slug}}" {{if and $.Source (eq $.Source.Slug .Slug)}}selected{{end}}>{{.Slug}} ({{.Title}})</option>{{end}}
+      {{range .Articles}}<option value="{{.Workspace}}:{{.Slug}}" {{if and $.Source (eq $.Source.ID .ID)}}selected{{end}}>{{.Workspace}} / {{.Slug}} ({{.Title}})</option>{{end}}
     </select>
   </label>
   <button type="submit">Load Articles</button>
@@ -508,6 +520,7 @@ const wikiMergeHTML = `{{define "wiki_merge"}}
 </div>
 <form method="post" action="/ui/wiki-merge" style="margin-top:1rem;">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <input type="hidden" name="workspace" value="{{.Target.Workspace}}">
   <input type="hidden" name="target_slug" value="{{.Target.Slug}}">
   <input type="hidden" name="source_slug" value="{{.Source.Slug}}">
   <p><label>Merged Title: <input type="text" name="title" value="{{.Target.Title}}" style="width:28rem;" required></label></p>

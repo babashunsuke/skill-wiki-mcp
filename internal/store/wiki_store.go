@@ -146,8 +146,11 @@ func saveWikiArticleTx(ctx context.Context, tx *sql.Tx, p SaveWikiParams) (*Wiki
 		)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-				// Do not reveal which workspace holds the slug.
-				return nil, fmt.Errorf("%w: wiki slug %q is already taken; choose another slug", ErrConflict, art.Slug)
+				if strings.Contains(err.Error(), "storage_path") {
+					// Do not reveal which workspace holds the file.
+					return nil, fmt.Errorf("%w: wiki file %s is already used; choose another slug or category", ErrConflict, art.StoragePath)
+				}
+				return nil, fmt.Errorf("%w: wiki slug %q already exists in workspace %s; choose another slug", ErrConflict, art.Slug, art.Workspace)
 			}
 			return nil, err
 		}
@@ -155,7 +158,10 @@ func saveWikiArticleTx(ctx context.Context, tx *sql.Tx, p SaveWikiParams) (*Wiki
 		var currentRev int
 		var existingID, existingWS string
 		var createdAt time.Time
-		err := tx.QueryRowContext(ctx, `SELECT id, revision, workspace, created_at FROM wiki_articles WHERE slug = ?`, art.Slug).Scan(&existingID, &currentRev, &existingWS, &createdAt)
+		if art.Workspace == "" {
+			return nil, errors.New("workspace is required to update a wiki article")
+		}
+		err := tx.QueryRowContext(ctx, `SELECT id, revision, workspace, created_at FROM wiki_articles WHERE workspace = ? AND slug = ?`, art.Workspace, art.Slug).Scan(&existingID, &currentRev, &existingWS, &createdAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -272,16 +278,43 @@ func saveWikiArticleTx(ctx context.Context, tx *sql.Tx, p SaveWikiParams) (*Wiki
 	return &art, nil
 }
 
-// GetWikiArticleBySlug retrieves a Wiki article and its source references by slug.
-func (s *Store) GetWikiArticleBySlug(ctx context.Context, slug string) (*WikiArticle, []WikiSourceRef, []string, error) {
+// GetWikiArticleBySlug retrieves a Wiki article and its source references by
+// workspace and slug (slugs are unique per workspace).
+func (s *Store) GetWikiArticleBySlug(ctx context.Context, workspace, slug string) (*WikiArticle, []WikiSourceRef, []string, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT `+wikiCols+`
-		FROM wiki_articles WHERE slug = ?`, slug)
+		FROM wiki_articles WHERE workspace = ? AND slug = ?`, workspace, slug)
 	art, err := scanWikiArticle(row)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return s.loadWikiRelations(ctx, art)
+}
+
+// WikiSlugWorkspaces lists the workspaces visible through acl that have an
+// article with this slug, so callers can resolve a slug given without a
+// workspace (exactly one match) or ask for one (several).
+func (s *Store) WikiSlugWorkspaces(ctx context.Context, slug string, acl *ACL) ([]string, error) {
+	q := `SELECT workspace FROM wiki_articles WHERE slug = ?`
+	args := []any{slug}
+	if cond, cargs := acl.clause("workspace", ""); cond != "" {
+		q += " AND " + cond
+		args = append(args, cargs...)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY workspace`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ws string
+		if err := rows.Scan(&ws); err != nil {
+			return nil, err
+		}
+		out = append(out, ws)
+	}
+	return out, rows.Err()
 }
 
 // GetWikiArticleByID retrieves a Wiki article and its source references by ID.
@@ -581,6 +614,7 @@ type WikiLintIssue struct {
 	Type        string `json:"type"`
 	Severity    string `json:"severity"`
 	WikiSlug    string `json:"wiki_slug,omitempty"`
+	Workspace   string `json:"workspace,omitempty"`
 	Description string `json:"description"`
 	Suggestion  string `json:"suggestion,omitempty"`
 }
@@ -598,7 +632,7 @@ func (s *Store) LintWiki(ctx context.Context, scope string, acl *ACL) ([]WikiLin
 
 	if scope == "all" || scope == "sources" {
 		rows, err := s.db.QueryContext(ctx, `
-			SELECT w.slug FROM wiki_articles w
+			SELECT w.slug, w.workspace FROM wiki_articles w
 			LEFT JOIN wiki_sources ws ON ws.wiki_id = w.id
 			WHERE w.status != 'archived' AND `+aclCond+`
 			GROUP BY w.id HAVING COUNT(ws.skill_id) = 0`, aclArgs...)
@@ -606,12 +640,13 @@ func (s *Store) LintWiki(ctx context.Context, scope string, acl *ACL) ([]WikiLin
 			return nil, err
 		}
 		for rows.Next() {
-			var slug string
-			if err := rows.Scan(&slug); err == nil {
+			var slug, ws string
+			if err := rows.Scan(&slug, &ws); err == nil {
 				issues = append(issues, WikiLintIssue{
 					Type:        "missing_source",
 					Severity:    "error",
 					WikiSlug:    slug,
+					Workspace:   ws,
 					Description: "Wiki article has no recorded source skill references",
 					Suggestion:  "Update the article with valid source_refs or archive it",
 				})
@@ -622,7 +657,7 @@ func (s *Store) LintWiki(ctx context.Context, scope string, acl *ACL) ([]WikiLin
 
 	if scope == "all" || scope == "conflicts" {
 		rows, err := s.db.QueryContext(ctx, `
-			SELECT w.slug, wc.description
+			SELECT w.slug, w.workspace, wc.description
 			FROM wiki_conflicts wc
 			JOIN wiki_articles w ON w.id = wc.wiki_id
 			WHERE wc.status = 'open' AND `+aclCond, aclArgs...)
@@ -630,12 +665,13 @@ func (s *Store) LintWiki(ctx context.Context, scope string, acl *ACL) ([]WikiLin
 			return nil, err
 		}
 		for rows.Next() {
-			var slug, desc string
-			if err := rows.Scan(&slug, &desc); err == nil {
+			var slug, ws, desc string
+			if err := rows.Scan(&slug, &ws, &desc); err == nil {
 				issues = append(issues, WikiLintIssue{
 					Type:        "open_conflict",
 					Severity:    "warning",
 					WikiSlug:    slug,
+					Workspace:   ws,
 					Description: desc,
 					Suggestion:  "Review conflicting skill sources and resolve via wiki_update",
 				})
@@ -646,7 +682,7 @@ func (s *Store) LintWiki(ctx context.Context, scope string, acl *ACL) ([]WikiLin
 
 	if scope == "all" || scope == "stale" {
 		rows, err := s.db.QueryContext(ctx, `
-			SELECT w.slug, s.project, s.slug, ws.skill_version, s.active_version
+			SELECT w.slug, w.workspace, s.project, s.slug, ws.skill_version, s.active_version
 			FROM wiki_sources ws
 			JOIN wiki_articles w ON w.id = ws.wiki_id
 			JOIN skills s ON s.id = ws.skill_id
@@ -655,12 +691,13 @@ func (s *Store) LintWiki(ctx context.Context, scope string, acl *ACL) ([]WikiLin
 			return nil, err
 		}
 		for rows.Next() {
-			var wSlug, proj, sSlug, citedVer, activeVer string
-			if err := rows.Scan(&wSlug, &proj, &sSlug, &citedVer, &activeVer); err == nil {
+			var wSlug, wWS, proj, sSlug, citedVer, activeVer string
+			if err := rows.Scan(&wSlug, &wWS, &proj, &sSlug, &citedVer, &activeVer); err == nil {
 				issues = append(issues, WikiLintIssue{
 					Type:        "stale_source",
 					Severity:    "info",
 					WikiSlug:    wSlug,
+					Workspace:   wWS,
 					Description: fmt.Sprintf("Cites %s/%s v%s, but active version is v%s", proj, sSlug, citedVer, activeVer),
 					Suggestion:  "Re-ingest the updated skill version and update the Wiki article",
 				})

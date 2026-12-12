@@ -3,8 +3,10 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +42,7 @@ func NewHandler(st *store.Store, repo *storage.Repo, sessions *auth.SessionManag
 		},
 		"list":     func(v ...string) []string { return v },
 		"contains": func(list []string, v string) bool { return slices.Contains(list, v) },
+		"wikiURL":  wikiPageURL,
 	}
 	tmpl := template.Must(template.New("layout").Funcs(funcs).Parse(baseLayoutHTML))
 	template.Must(tmpl.New("login").Parse(loginHTML))
@@ -302,6 +305,7 @@ func (h *Handler) handleSkillDetailOrAction(w http.ResponseWriter, r *http.Reque
 	var visibleWiki []store.RelatedWikiRef
 	for _, rw := range relatedWiki {
 		if a, _, _, err := h.store.GetWikiArticleByID(ctx, rw.WikiID); err == nil && access.Allowed(ctx, h.store, p, auth.CapRead, a.Workspace, "") {
+			rw.Workspace = a.Workspace
 			visibleWiki = append(visibleWiki, rw)
 		}
 	}
@@ -421,11 +425,43 @@ func (h *Handler) handleWikiList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// wikiPageURL links to a wiki article page. Slugs are unique per workspace,
+// so articles outside the default workspace carry ?workspace=.
+func wikiPageURL(workspace, slug string) string {
+	u := "/ui/wiki/" + url.PathEscape(slug)
+	if workspace != "" && workspace != store.DefaultWorkspace {
+		u += "?workspace=" + url.QueryEscape(workspace)
+	}
+	return u
+}
+
 func (h *Handler) handleWikiDetail(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	slug := strings.TrimPrefix(r.URL.Path, "/ui/wiki/")
 	p, _ := auth.FromContext(ctx)
-	art, refs, related, err := h.store.GetWikiArticleBySlug(ctx, slug)
+	ws := r.URL.Query().Get("workspace")
+	if ws == "" {
+		// Resolve among the workspaces the user can read.
+		wss, err := h.store.WikiSlugWorkspaces(ctx, slug, access.ACL(ctx, h.store, p, auth.CapRead))
+		if err != nil || len(wss) == 0 {
+			http.Error(w, "wiki article not found", http.StatusNotFound)
+			return
+		}
+		if len(wss) > 1 {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusMultipleChoices)
+			fmt.Fprintf(w, "<p>%s exists in several workspaces:</p><ul>", template.HTMLEscapeString(slug))
+			for _, x := range wss {
+				// Always explicit, even for the default workspace.
+				link := "/ui/wiki/" + url.PathEscape(slug) + "?workspace=" + url.QueryEscape(x)
+				fmt.Fprintf(w, `<li><a href="%s">%s</a></li>`, template.HTMLEscapeString(link), template.HTMLEscapeString(x))
+			}
+			fmt.Fprint(w, "</ul>")
+			return
+		}
+		ws = wss[0]
+	}
+	art, refs, related, err := h.store.GetWikiArticleBySlug(ctx, ws, slug)
 	if err != nil || !access.Allowed(ctx, h.store, p, auth.CapRead, art.Workspace, "") {
 		http.Error(w, "wiki article not found", http.StatusNotFound)
 		return
@@ -699,7 +735,7 @@ const skillDetailHTML = `{{define "skill_detail"}}
 <ul>{{range .Deps}}<li>depth {{.Depth}}: <a href="/ui/skills/{{.Skill.ID}}">{{.Skill.Name}}</a> v{{.Skill.ActiveVersion}}</li>{{end}}</ul>{{end}}
 {{if .Cycles}}<p style="color:#dc2626;">Circular dependency detected.</p>{{end}}
 <h2>Related Wiki Articles</h2>
-<ul>{{range .RelatedWiki}}<li><a href="/ui/wiki/{{.Slug}}">{{.Title}}</a></li>{{end}}</ul>
+<ul>{{range .RelatedWiki}}<li><a href="{{wikiURL .Workspace .Slug}}">{{.Title}}</a></li>{{end}}</ul>
 <h2>Version History</h2>
 <table>
   <thead><tr><th>Version</th><th>Active</th><th>SHA-256</th><th>Changelog</th><th>Created At</th></tr></thead>
@@ -730,7 +766,7 @@ const wikiListHTML = `{{define "wiki_list"}}
   {{range .Results}}
     <tr>
       <td>{{.Article.Category}}</td>
-      <td><a href="/ui/wiki/{{.Article.Slug}}">{{.Article.Title}}</a></td>
+      <td><a href="{{wikiURL .Article.Workspace .Article.Slug}}">{{.Article.Title}}</a></td>
       <td><span class="badge">{{.Article.Status}}</span></td>
       <td>{{.Article.Revision}}</td>
     </tr>
@@ -748,7 +784,7 @@ const wikiDetailHTML = `{{define "wiki_detail"}}
 <h2>Source Skills</h2>
 <ul>{{range .SourceRefs}}<li><a href="/ui/skills/{{.SkillID}}">{{.SkillID}}</a> (v{{.SkillVersion}})</li>{{end}}</ul>
 <h2>Related Wiki Articles</h2>
-<ul>{{range .RelatedSlugs}}<li><a href="/ui/wiki/{{.}}">{{.}}</a></li>{{end}}</ul>
+<ul>{{range .RelatedSlugs}}<li><a href="{{wikiURL $.Article.Workspace .}}">{{.}}</a></li>{{end}}</ul>
 <h2>Revision History</h2>
 <table>
   <thead><tr><th>Rev</th><th>Time</th><th>Author</th><th>Note</th><th>SHA-256</th></tr></thead>
@@ -763,7 +799,7 @@ const conflictsHTML = `{{define "conflicts"}}
   <tbody>
   {{range .Conflicts}}
     <tr>
-      <td><a href="/ui/wiki/{{.WikiSlug}}">{{.WikiTitle}}</a></td>
+      <td><a href="{{wikiURL .Workspace .WikiSlug}}">{{.WikiTitle}}</a></td>
       <td>{{.Description}}</td>
       <td>{{range .ConflictingSkillIDs}}<code>{{.}}</code> {{end}}</td>
       <td>{{.CreatedAt}}</td>
@@ -788,7 +824,7 @@ const conflictsHTML = `{{define "conflicts"}}
     <tr>
       <td>{{.Type}}</td>
       <td><span class="badge">{{.Severity}}</span></td>
-      <td>{{if .WikiSlug}}<a href="/ui/wiki/{{.WikiSlug}}">{{.WikiSlug}}</a>{{end}}</td>
+      <td>{{if .WikiSlug}}<a href="{{wikiURL .Workspace .WikiSlug}}">{{.WikiSlug}}</a>{{end}}</td>
       <td>{{.Description}}</td>
       <td>{{.Suggestion}}</td>
     </tr>

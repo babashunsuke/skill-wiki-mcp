@@ -343,7 +343,7 @@ func (h *Handler) handleGraphEntity(w http.ResponseWriter, r *http.Request) {
 	case "skill":
 		link = "/ui/skills/" + e.RefID
 	case "wiki":
-		link = "/ui/wiki/" + e.RefID
+		link = wikiPageURL(e.Workspace, e.RefID)
 	}
 	var ancestors []string
 	if schema != nil {

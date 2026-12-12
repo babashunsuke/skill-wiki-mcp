@@ -61,11 +61,12 @@ type ResolvedItem struct {
 
 // ResolvedWiki is a wiki article selected for the context.
 type ResolvedWiki struct {
-	Slug    string `json:"slug"`
-	Title   string `json:"title"`
-	Summary string `json:"summary,omitempty"`
-	URI     string `json:"uri"`
-	Reason  string `json:"reason"`
+	Slug      string `json:"slug"`
+	Workspace string `json:"workspace,omitempty"`
+	Title     string `json:"title"`
+	Summary   string `json:"summary,omitempty"`
+	URI       string `json:"uri"`
+	Reason    string `json:"reason"`
 }
 
 // ResolvedExperience is an experience selected for the context.
@@ -575,7 +576,7 @@ func (s *Server) handleContextResolve(ctx context.Context, _ *mcp.CallToolReques
 		if h.Article.Status == "archived" {
 			continue
 		}
-		out.Wiki = append(out.Wiki, ResolvedWiki{Slug: h.Article.Slug, Title: h.Article.Title, Summary: h.Article.Summary, URI: "wiki://article/" + h.Article.Slug, Reason: "matches the task"})
+		out.Wiki = append(out.Wiki, ResolvedWiki{Slug: h.Article.Slug, Workspace: h.Article.Workspace, Title: h.Article.Title, Summary: h.Article.Summary, URI: wikiURI(h.Article.Workspace, h.Article.Slug), Reason: "matches the task"})
 	}
 	out.Wiki = nonNil(out.Wiki)
 

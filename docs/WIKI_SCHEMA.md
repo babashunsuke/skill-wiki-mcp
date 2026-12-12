@@ -11,8 +11,11 @@ repo/
 ├── changelog.md         変更履歴（同上）
 ├── raw/skills/{project}/{slug}/v{version}/   原典（変更しない）
 ├── published/skills/{project}/{slug}/        公開 Skill
-└── wiki/{category}/{slug}.md                 Wiki 記事
+├── wiki/{category}/{slug}.md                 Wiki 記事（default Workspace）
+└── workspaces/{workspace}/wiki/{category}/{slug}.md   Wiki 記事（その他の Workspace）
 ```
+
+slug は Workspace ごとに一意です（別の Workspace なら同じ slug を使えます）。default 以外の Workspace に以前からある記事は、カテゴリーを変えるまで `wiki/{category}/{slug}.md` のままです。
 
 ## 記事の frontmatter
 
