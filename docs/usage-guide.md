@@ -79,12 +79,13 @@ Ubuntu サーバーに常駐サービスとして導入する場合は付属ス�
 
 ```bash
 sudo ./deploy/install.sh
+skill-wiki-mcp token -id admin-1 -role admin -workspaces '*' -trusted   # トークンと貼り付ける行を表示
 sudo nano /etc/skill-wiki-mcp/config.yaml   # listen_addr や token_hash を設定
 sudo systemctl enable --now skill-wiki-mcp
 sudo systemctl status skill-wiki-mcp
 ```
 
-`.deb` の場合の手順は [SETUP.md](SETUP.md) にあります。`systemctl status` の `Docs:` 行にもこのファイルが表示されます。`token_hash` が初期値のまま、ポートが使用中、設定ファイルがない、といった設定の不備で起動に失敗すると、サービスは再起動を繰り返さずに終了コード 78 で止まり、`systemctl status` の最後に直し方を `setup:` で始まる行で表示します。
+`.deb` の場合は、インストール時に admin のトークンが自動で作られます（`/etc/skill-wiki-mcp/admin-token`）。手順は [SETUP.md](SETUP.md) にあります。`systemctl status` の `Docs:` 行にもこのファイルが表示されます。`token_hash` が初期値のまま、ポートが使用中、設定ファイルがない、といった設定の不備で起動に失敗すると、サービスは再起動を繰り返さずに終了コード 78 で止まり、`systemctl status` の最後に直し方を `setup:` で始まる行で表示します。
 
 > [!TIP]
 > セキュリティ上、インターネットへの直接公開は避け、Tailscale / Headscale 経由のプライベート IP にバインドすることを推奨します。

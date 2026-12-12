@@ -45,10 +45,9 @@ func setupHint(err error) []string {
 	switch {
 	case errors.Is(err, config.ErrTokenHash):
 		lines = []string{
-			"setup: create a token and write its SHA-256 to token_hash in " + cfg + ":",
-			`setup:   TOKEN=$(openssl rand -hex 32); echo "$TOKEN"`,
-			`setup:   printf '%s' "$TOKEN" | sha256sum`,
-			"setup:   sudoedit " + cfg + "   (delete token entries you do not use)",
+			"setup: a token entry has no usable token_hash; create one (prints the token and the line to paste):",
+			"setup:   skill-wiki-mcp token -id admin-1 -role admin -workspaces '*' -trusted",
+			"setup:   sudoedit " + cfg + "   (set token_hash, or delete entries you do not use)",
 		}
 	case errors.Is(err, syscall.EADDRINUSE):
 		port := se.listenAddr

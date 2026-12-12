@@ -15,6 +15,26 @@ if [ "$1" = "configure" ]; then
 	fi
 
 	install -d -m 0750 -o "$USER_NAME" -g "$USER_NAME" "$DATA_DIR"
+
+	# Create the first admin token, so the service can start without editing
+	# the config. Only when the shipped config still has its single
+	# placeholder and no token was created before; never touch a config
+	# the administrator has edited.
+	TOKEN_FILE="$CONF_DIR/admin-token"
+	CREATED_TOKEN=""
+	if [ -f "$CONF_DIR/config.yaml" ] && [ ! -e "$TOKEN_FILE" ] &&
+		[ "$(grep -c 'token_hash: "REPLACE_WITH_SHA256_HEX"' "$CONF_DIR/config.yaml")" = 1 ]; then
+		TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+		HASH="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
+		if [ ${#TOKEN} = 64 ] && [ ${#HASH} = 64 ]; then
+			(umask 077 && printf '%s\n' "$TOKEN" > "$TOKEN_FILE")
+			chown root:root "$TOKEN_FILE"
+			chmod 0600 "$TOKEN_FILE"
+			sed -i "s/token_hash: \"REPLACE_WITH_SHA256_HEX\"/token_hash: \"$HASH\"/" "$CONF_DIR/config.yaml"
+			CREATED_TOKEN=1
+		fi
+		unset TOKEN HASH
+	fi
 	# The config holds token hashes and the session secret: keep it private.
 	if [ -f "$CONF_DIR/config.yaml" ]; then
 		chown root:"$USER_NAME" "$CONF_DIR/config.yaml"
@@ -30,15 +50,24 @@ if [ "$1" = "configure" ]; then
 		fi
 	fi
 
-	if [ -z "$2" ]; then
+	if [ -n "$CREATED_TOKEN" ]; then
+		cat <<EOM
+skill-wiki-mcp installed. An admin token was created:
+  sudo cat $TOKEN_FILE        (use it as "Authorization: Bearer <token>")
+Next:
+  1. If port 8080 is already in use, change server.listen_addr:
+       sudoedit $CONF_DIR/config.yaml
+  2. sudo systemctl enable --now skill-wiki-mcp
+     systemctl status skill-wiki-mcp   (shows "setup:" steps if something is wrong)
+  3. More tokens: skill-wiki-mcp token -id <name> -role <role>
+Full steps: /usr/share/skill-wiki-mcp/docs/SETUP.md
+EOM
+	elif [ -z "$2" ]; then
 		cat <<EOM
 skill-wiki-mcp installed. The service is not started yet.
-  1. Create a token:  TOKEN=\$(openssl rand -hex 32); echo "\$TOKEN"
-                      printf '%s' "\$TOKEN" | sha256sum
-  2. sudoedit $CONF_DIR/config.yaml
-     - token_hash: the sha256sum output (delete token entries you do not use)
-     - server.listen_addr: change the port if 8080 is already in use
-  3. sudo systemctl enable --now skill-wiki-mcp
+  1. Set token_hash in $CONF_DIR/config.yaml (skill-wiki-mcp token -id <name> -role <role>
+     prints a token and the entry to paste), then: sudoedit $CONF_DIR/config.yaml
+  2. sudo systemctl enable --now skill-wiki-mcp
      systemctl status skill-wiki-mcp   (shows "setup:" steps if something is wrong)
 Full steps: /usr/share/skill-wiki-mcp/docs/SETUP.md
 EOM

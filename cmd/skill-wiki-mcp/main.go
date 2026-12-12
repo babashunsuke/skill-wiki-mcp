@@ -43,6 +43,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "token" {
+		if err := runToken(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "token:", err)
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "push" {
 		if err := cli.RunPush(os.Args[2:]); err != nil {
 			slog.Error("push failed", "error", err)
@@ -75,7 +82,7 @@ func run(logger *slog.Logger, args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		if fs.Arg(0) == "push" || fs.Arg(0) == "bootstrap-skills" {
+		if fs.Arg(0) == "push" || fs.Arg(0) == "bootstrap-skills" || fs.Arg(0) == "token" {
 			return fmt.Errorf("the %s subcommand must come first: skill-wiki-mcp %s [flags]", fs.Arg(0), fs.Arg(0))
 		}
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))

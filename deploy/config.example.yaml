@@ -24,7 +24,10 @@ auth:
   # "workspaces" defaults to ["default"], which holds all data created before
   # workspaces existed. Use "grants" for different roles per workspace.
   tokens:
-    # Generate token_hash via: printf '%s' 'YOUR_SECRET_TOKEN' | sha256sum
+    # One admin token is enough to start. The .deb creates it on first install
+    # (the token is in /etc/skill-wiki-mcp/admin-token, readable by root only).
+    # Otherwise run `skill-wiki-mcp token -id admin-1 -role admin -workspaces '*' -trusted`
+    # and paste its token_hash below.
     - id: "admin-1"
       name: "admin"
       token_hash: "REPLACE_WITH_SHA256_HEX"
@@ -32,30 +35,33 @@ auth:
       projects: ["*"]
       workspaces: ["*"]
       trusted_environment: true
-    - id: "hermes-editor"
-      name: "hermes"
-      token_hash: "REPLACE_WITH_SHA256_HEX"
-      role: "editor"
-      projects: ["*"]
-      workspaces: ["default", "personal"]
-    - id: "kiro-readonly"
-      name: "kiro"
-      token_hash: "REPLACE_WITH_SHA256_HEX"
-      role: "readonly"
-      projects: ["alpha", "beta"]
-    # An agent on an approved (e.g. company-managed) LLM environment:
-    # reader in "default", reviewer in "corporate". Workspaces created with
-    # require_trusted_agent: true are visible only to trusted_environment tokens.
-    - id: "corp-agent"
-      name: "claude-code-corp"
-      token_hash: "REPLACE_WITH_SHA256_HEX"
-      role: "reader"
-      projects: ["*"]
-      trusted_environment: true
-      grants:
-        - workspace: "corporate"
-          role: "reviewer"
-          projects: ["*"]
+    # More tokens: `skill-wiki-mcp token -id <id> -role <role>` prints a ready
+    # entry to paste here. Examples of what entries can look like:
+    #
+    # - id: "hermes-editor"
+    #   name: "hermes"
+    #   token_hash: "<sha256 of the token>"
+    #   role: "editor"
+    #   projects: ["*"]
+    #   workspaces: ["default", "personal"]
+    # - id: "kiro-readonly"
+    #   name: "kiro"
+    #   token_hash: "<sha256 of the token>"
+    #   role: "readonly"
+    #   projects: ["alpha", "beta"]
+    # # An agent on an approved (e.g. company-managed) LLM environment:
+    # # reader in "default", reviewer in "corporate". Workspaces created with
+    # # require_trusted_agent: true are visible only to trusted_environment tokens.
+    # - id: "corp-agent"
+    #   name: "claude-code-corp"
+    #   token_hash: "<sha256 of the token>"
+    #   role: "reader"
+    #   projects: ["*"]
+    #   trusted_environment: true
+    #   grants:
+    #     - workspace: "corporate"
+    #       role: "reviewer"
+    #       projects: ["*"]
 
 # Optional OpenAI-compatible Embedding API (OpenAI, Ollama, vLLM, etc.) for hybrid/semantic search
 embedding:
