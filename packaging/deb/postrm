@@ -8,6 +8,8 @@ fi
 # Data in /var/lib/skill-wiki-mcp and the skillwiki user are kept on purge
 # so that wiki content is never deleted by a package operation.
 if [ "$1" = "purge" ]; then
+	# The admin token only works with the purged config.
+	rm -f /etc/skill-wiki-mcp/admin-token
 	rmdir /etc/skill-wiki-mcp 2>/dev/null || true
 fi
 

@@ -33,11 +33,14 @@ Pre-built binaries for Linux (`amd64`) and Windows (`amd64`) are available on th
 ### Install on Ubuntu (`.deb`)
 ```bash
 sudo apt install ./skill-wiki-mcp_<version>_amd64.deb
-sudoedit /etc/skill-wiki-mcp/config.yaml   # replace every token_hash
 sudo systemctl enable --now skill-wiki-mcp
+sudo cat /etc/skill-wiki-mcp/admin-token   # admin token for the MCP client
 ```
+A fresh install creates the first admin token: its hash goes into the config, the token into `/etc/skill-wiki-mcp/admin-token` (root only).
+Change `server.listen_addr` first if port 8080 is already in use.
+Add more tokens with `skill-wiki-mcp token -id <name> -role <role>`, which prints the token and the entry to paste under `auth.tokens`.
 The package installs `/usr/bin/skill-wiki-mcp` and a systemd unit, and creates the `skillwiki` user and `/var/lib/skill-wiki-mcp`.
-The service is not started until you enable it, because the shipped config has placeholder token hashes.
+The service is not started until you enable it.
 Step-by-step setup: `/usr/share/skill-wiki-mcp/docs/SETUP.md` ([docs/SETUP.md](docs/SETUP.md)), also shown as `Docs:` in `systemctl status skill-wiki-mcp`.
 If startup fails because of a setup mistake (placeholder `token_hash`, port already in use, missing config), the service stops with exit status 78 instead of restarting, and `systemctl status` ends with `setup:` lines that tell you what to fix.
 `apt purge` removes the config but keeps `/var/lib/skill-wiki-mcp`, so wiki data is never deleted by the package.

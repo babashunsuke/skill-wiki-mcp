@@ -22,7 +22,8 @@ if [ ! -f "$CONF_DIR/config.yaml" ]; then
   sudo cp deploy/config.example.yaml "$CONF_DIR/config.yaml"
   sudo chmod 0640 "$CONF_DIR/config.yaml"
   sudo chown root:skillwiki "$CONF_DIR/config.yaml"
-  echo "Created $CONF_DIR/config.yaml — edit token hashes before starting."
+  echo "Created $CONF_DIR/config.yaml — set token_hash before starting:"
+  echo "  skill-wiki-mcp token -id admin-1 -role admin -workspaces '*' -trusted"
 fi
 
 sudo cp deploy/skill-wiki-mcp.service "$SERVICE_FILE"

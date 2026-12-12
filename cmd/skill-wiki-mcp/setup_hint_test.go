@@ -51,7 +51,7 @@ func TestSetupMistakesPrintSteps(t *testing.T) {
 		want []string
 	}{
 		{"placeholder token", []string{"-config", writeConfig(t, "127.0.0.1:0", "REPLACE_WITH_SHA256_HEX")},
-			[]string{"is still the placeholder", "openssl rand -hex 32", "sha256sum", "systemctl restart skill-wiki-mcp", setupDoc}},
+			[]string{"is still the placeholder", "skill-wiki-mcp token -id", "systemctl restart skill-wiki-mcp", setupDoc}},
 		{"port in use", []string{"-config", writeConfig(t, busy.Addr().String(), valid)},
 			[]string{"another program already listens on " + busy.Addr().String(), "listen_addr", "127.0.0.1:8090"}},
 		{"missing config", []string{"-config", filepath.Join(t.TempDir(), "none.yaml")},
