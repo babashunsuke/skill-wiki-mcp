@@ -94,7 +94,7 @@ func TestGraphEntityEditing(t *testing.T) {
 	if _, body := do("tok-author", http.MethodGet, page, nil); strings.Contains(body, `action="/ui/graph/entity/edit"`) {
 		t.Fatal("edit form shown to a contributor")
 	}
-	form := url.Values{"id": {c.Entity.ID}, "label": {"Jetson AGX Orin"}, "label_ja": {"ジェットソン"}, "class": {"swo:Hardware"}, "description": {"Edge AI module"}, "aliases": {"Orin, Jetson Orin, AGX"}}
+	form := url.Values{"id": {c.Entity.ID}, "label": {"Jetson AGX Orin"}, "label_ja": {"ジェットソン"}, "class": {"swo:Hardware"}, "description": {"Edge AI module"}, "aliases": {"Orin\r\nJetson Orin\r\nAGX"}}
 	if code, body := do("tok-author", http.MethodPost, "/ui/graph/entity/edit", form); code != http.StatusForbidden {
 		t.Fatalf("contributor POST: %d %s", code, body)
 	}
@@ -105,5 +105,48 @@ func TestGraphEntityEditing(t *testing.T) {
 	if e.Entity.Label != "Jetson AGX Orin" || e.Entity.Description != "Edge AI module" || !slices.Contains(e.Entity.Aliases, "AGX") ||
 		!slices.Contains(e.Entity.Aliases, "NVIDIA Jetson AGX Orin") { // the renamed-from label is kept as a synonym
 		t.Fatalf("web edit not applied: %+v", e.Entity)
+	}
+
+	// Synonyms may contain commas: the form uses one per line.
+	mustCall[store.UpdateEntityResult](t, editor, "graph_update_entity", mcpserver.GraphUpdateEntityInput{EntityID: c.Entity.ID, EntityUpdate: store.EntityUpdate{AddAliases: []string{"NVIDIA, Inc. module"}}})
+	e = mustCall[mcpserver.GraphEntityOutput](t, editor, "graph_get_entity", mcpserver.GraphEntityInput{EntityID: c.Entity.ID})
+	aliases := strings.Join(e.Entity.Aliases, "\r\n")
+	// A browser posts textarea newlines as CRLF.
+	form = url.Values{"id": {c.Entity.ID}, "label": {e.Entity.Label}, "label_ja": {e.Entity.LabelJA}, "class": {e.Entity.Class},
+		"description": {"Edge AI module\r\nfor robots"}, "aliases": {aliases}}
+	if code, body := do("tok-editor", http.MethodPost, "/ui/graph/entity/edit", form); code != http.StatusSeeOther {
+		t.Fatalf("editor POST: %d %s", code, body)
+	}
+	e2 := mustCall[mcpserver.GraphEntityOutput](t, editor, "graph_get_entity", mcpserver.GraphEntityInput{EntityID: c.Entity.ID})
+	if !slices.Equal(e2.Entity.Aliases, e.Entity.Aliases) || e2.Entity.Description != "Edge AI module\nfor robots" {
+		t.Fatalf("comma synonym split or CRLF stored: %q %q", e2.Entity.Aliases, e2.Entity.Description)
+	}
+	// Saving the same form again changes nothing (CRLF compares equal to the stored LF).
+	if code, _ := do("tok-editor", http.MethodPost, "/ui/graph/entity/edit", form); code != http.StatusSeeOther {
+		t.Fatalf("second POST: %d", code)
+	}
+	if e3 := mustCall[mcpserver.GraphEntityOutput](t, editor, "graph_get_entity", mcpserver.GraphEntityInput{EntityID: c.Entity.ID}); !e3.Entity.UpdatedAt.Equal(e2.Entity.UpdatedAt) {
+		t.Fatalf("unchanged form recorded a change: %v -> %v", e2.Entity.UpdatedAt, e3.Entity.UpdatedAt)
+	}
+
+	// An entity whose class was deprecated keeps it when the form is saved.
+	prop := mustCall[mcpserver.OntologyProposeOutput](t, root, "ontology_propose", mcpserver.OntologyProposeInput{Kind: "add_class",
+		Payload: mustJSON(t, `{"id":"swo:Board","label_en":"Board","parents":["swo:Hardware"]}`), Rationale: "boards"})
+	mustCall[mcpserver.OntologyReviewOutput](t, root, "ontology_review", mcpserver.OntologyReviewInput{ProposalID: prop.Proposal.ID, Decision: "approve"})
+	mustCall[mcpserver.OntologyPublishOutput](t, root, "ontology_publish", mcpserver.OntologyPublishInput{Note: "boards"})
+	board := mustCall[mcpserver.GraphCreateEntityOutput](t, author, "graph_create_entity", mcpserver.GraphCreateEntityInput{Workspace: "alpha", Label: "Carrier board", Class: "swo:Board"})
+	prop = mustCall[mcpserver.OntologyProposeOutput](t, root, "ontology_propose", mcpserver.OntologyProposeInput{Kind: "deprecate_class",
+		Payload: mustJSON(t, `{"id":"swo:Board","replaced_by":"swo:Hardware"}`), Rationale: "use Hardware"})
+	mustCall[mcpserver.OntologyReviewOutput](t, root, "ontology_review", mcpserver.OntologyReviewInput{ProposalID: prop.Proposal.ID, Decision: "approve"})
+	mustCall[mcpserver.OntologyPublishOutput](t, root, "ontology_publish", mcpserver.OntologyPublishInput{Note: "deprecate boards"})
+	if _, body := do("tok-editor", http.MethodGet, "/ui/graph/entity?id="+url.QueryEscape(board.Entity.ID), nil); !strings.Contains(body, `<option value="swo:Board" selected>`) {
+		t.Fatal("the deprecated current class is not the selected option")
+	}
+	form = url.Values{"id": {board.Entity.ID}, "label": {"Carrier board"}, "label_ja": {""}, "class": {"swo:Board"}, "description": {"Dev kit board"}, "aliases": {""}}
+	if code, body := do("tok-editor", http.MethodPost, "/ui/graph/entity/edit", form); code != http.StatusSeeOther {
+		t.Fatalf("POST: %d %s", code, body)
+	}
+	if b := mustCall[mcpserver.GraphEntityOutput](t, editor, "graph_get_entity", mcpserver.GraphEntityInput{EntityID: board.Entity.ID}); b.Entity.Class != "swo:Board" || b.Entity.Description != "Dev kit board" {
+		t.Fatalf("saving the form changed the deprecated class: %+v", b.Entity)
 	}
 }

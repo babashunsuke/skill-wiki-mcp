@@ -357,13 +357,18 @@ func (h *Handler) handleGraphEntity(w http.ResponseWriter, r *http.Request) {
 				classes = append(classes, id)
 			}
 		}
+		// The entity's own class is always an option (it may be deprecated),
+		// so saving the form never changes the class by accident.
+		if !slices.Contains(classes, e.Class) {
+			classes = append(classes, e.Class)
+		}
 		sort.Strings(classes)
 	}
 	h.render(w, "graph_entity", map[string]any{
 		"Title": e.Label, "Entity": e, "Out": out, "In": in, "Nodes": nodes, "Edges": edges, "RecordLink": link, "Ancestors": ancestors,
 		"CanEdit":  e.Status != store.GraphMerged && e.Status != store.GraphRejected && access.Allowed(r.Context(), h.store, p, auth.CapEdit, e.Workspace, e.Project),
 		"IsSystem": e.Origin == "system", "Classes": classes, "CSRFToken": csrfToken(r),
-		"UpdatedAt": e.UpdatedAt.Format(time.RFC3339Nano), "AliasText": strings.Join(e.Aliases, ", "),
+		"UpdatedAt": e.UpdatedAt.Format(time.RFC3339Nano), "AliasText": strings.Join(e.Aliases, "\n"),
 	})
 }
 
@@ -386,9 +391,10 @@ func (h *Handler) handleGraphEntityEdit(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "permission denied: editor role required", http.StatusForbidden)
 		return
 	}
+	// One synonym per line: synonyms may contain commas ("Foo, Inc.").
 	split := func(v string) []string {
 		var out []string
-		for _, a := range strings.Split(v, ",") {
+		for _, a := range strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n") {
 			if a = strings.TrimSpace(a); a != "" {
 				out = append(out, a)
 			}
@@ -755,7 +761,7 @@ const graphEntityHTML = `{{define "graph_entity"}}
   <p><label>Class <select name="class">{{range .Classes}}<option value="{{.}}" {{if eq . $.Entity.Class}}selected{{end}}>{{.}}</option>{{end}}</select></label></p>
   <p><label>Description<br><textarea name="description" rows="3" cols="70">{{.Entity.Description}}</textarea></label></p>
   {{end}}
-  <p><label>Synonyms (comma separated)<br><input name="aliases" value="{{.AliasText}}" size="70"></label></p>
+  <p><label>Synonyms (one per line)<br><textarea name="aliases" rows="4" cols="70">{{.AliasText}}</textarea></label></p>
   <p><button type="submit">Save</button> <small>The ID does not change. A renamed entity keeps its old name as a synonym.</small></p>
 </form>
 </details>

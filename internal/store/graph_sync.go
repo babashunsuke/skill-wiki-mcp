@@ -348,7 +348,13 @@ func (s *Store) syncWorkspace(ctx context.Context, ws string) (*SyncResult, erro
 	for _, e := range ents {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO graph_entities (`+entityCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(workspace, key) DO UPDATE SET project = excluded.project, class_id = excluded.class_id, label = excluded.label,
-			  description = excluded.description, origin = 'system', ref_kind = excluded.ref_kind, ref_id = excluded.ref_id, updated_at = excluded.updated_at,
+			  description = excluded.description, origin = 'system', ref_kind = excluded.ref_kind, ref_id = excluded.ref_id,
+			  -- Advance updated_at only when a mirrored value changes, and never
+			  -- move it back: it is the optimistic-lock token of graph_update_entity.
+			  updated_at = CASE WHEN graph_entities.project IS NOT excluded.project OR graph_entities.class_id IS NOT excluded.class_id
+			      OR graph_entities.label IS NOT excluded.label OR graph_entities.description IS NOT excluded.description
+			      OR graph_entities.ref_kind IS NOT excluded.ref_kind OR graph_entities.ref_id IS NOT excluded.ref_id
+			    THEN MAX(graph_entities.updated_at, excluded.updated_at) ELSE graph_entities.updated_at END,
 			  status = CASE WHEN graph_entities.status IN ('merged') THEN graph_entities.status ELSE 'approved' END`,
 			e.ID, e.Workspace, e.Project, e.Key, e.Class, e.Label, e.LabelJA, e.Description, e.Status, "", e.Origin, e.RefKind, e.RefID, "", e.CreatedBy, e.CreatedAt, e.UpdatedAt); err != nil {
 			return nil, err
