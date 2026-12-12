@@ -30,7 +30,9 @@ import (
 // remaining connections (e.g. idle SSE streams) are closed forcibly.
 const shutdownTimeout = 5 * time.Second
 
-// graphSyncInterval is how often the system part of the knowledge graph is rebuilt.
+// graphSyncInterval is how often the whole system part of the knowledge graph
+// is rebuilt as a safety net. Changed workspaces are already rebuilt before
+// the next graph read (store.RefreshSystemGraph).
 const graphSyncInterval = 10 * time.Minute
 
 func main() {
@@ -136,7 +138,8 @@ func run(logger *slog.Logger, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	// Mirror skills, wiki articles, and experiences into the knowledge graph now and
-	// periodically (graph_sync does the same on demand). Failures are logged only.
+	// periodically (graph_sync does the same on demand; graph reads refresh
+	// changed workspaces first). Failures are logged only.
 	go func() {
 		ticker := time.NewTicker(graphSyncInterval)
 		defer ticker.Stop()

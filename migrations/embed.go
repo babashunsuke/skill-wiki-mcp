@@ -25,7 +25,13 @@ var KnowledgeSQL string
 //go:embed 004_ontology.sql
 var OntologySQL string
 
+// GraphSyncSQL contains migration 005: triggers that mark workspaces whose
+// source records changed, so the system graph is rebuilt before the next read.
+//
+//go:embed 005_graph_sync.sql
+var GraphSyncSQL string
+
 // All returns every migration in order. Pass it to store.Migrate.
 func All() []string {
-	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL, OntologySQL}
+	return []string{InitSQL, EmbeddingsSQL, KnowledgeSQL, OntologySQL, GraphSyncSQL}
 }
