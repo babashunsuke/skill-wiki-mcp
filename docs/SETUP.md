@@ -44,11 +44,11 @@ curl -s http://127.0.0.1:8080/healthz    # ポートを変えたときはその�
 Claude Code の例:
 
 ```bash
-claude mcp add --transport http skill-wiki http://127.0.0.1:8080/mcp \
+claude mcp add -s user --transport http skill-wiki http://127.0.0.1:8080/mcp \
   --header "Authorization: Bearer $(sudo cat /etc/skill-wiki-mcp/admin-token)"
 ```
 
-そのほかのクライアントは `/usr/share/skill-wiki-mcp/mcp-clients/README.md` を参照してください。エージェントに Skill を入れるには `skill-wiki-mcp bootstrap-skills -dir <skills ディレクトリ>` を使います。接続を確かめるには、エージェントから `server_capabilities` を呼びます。Web UI は `http://127.0.0.1:8080/ui` で、`/ui/login` からトークンでログインします。
+`-s user` を付けると、どのディレクトリで Claude Code を開いても使えます（付けないと、そのディレクトリ専用の local scope になります）。そのほかのクライアントは `/usr/share/skill-wiki-mcp/mcp-clients/README.md` を参照してください。エージェントに Skill を入れるには `skill-wiki-mcp bootstrap-skills -dir <skills ディレクトリ>` を使います。接続を確かめるには、エージェントから `server_capabilities` を呼びます。Web UI は `http://127.0.0.1:8080/ui` で、`/ui/login` からトークンでログインします。
 
 ## トークンを増やす
 

@@ -91,11 +91,15 @@ skill-wiki-mcp bootstrap-skills -dir <dir> -only skill-wiki-context,skill-wiki-t
 
 ### Claude Code / Codex
 
-ext-skills の対応クライアント一覧では、Claude Code に Skills Extension 対応の記載はありません（2026-12-12 時点）。設定方法、Skill の配置場所、フックの仕様は公式ドキュメントで確認してください。本サーバーとの接続は**未検証**です。
+ext-skills の対応クライアント一覧では、Claude Code に Skills Extension 対応の記載はありません（2026-12-12 時点）。Skill の配置場所とフックの仕様は公式ドキュメントで確認してください。
+
+- **Claude Code の MCP 接続は確認済み**（2026-12-13）。`claude mcp add -s user --transport http skill-wiki http://<host>:<port>/mcp --header "Authorization: Bearer <token>"` で登録し、ツールの呼び出し（一覧・登録・検索・公開）ができた。`-s user` を付けないと、そのディレクトリ専用（local scope）になる。
+- Bootstrap Skill の配置、起動時の初期化、ツール使用前フックは未検証。
+- Codex は未検証。
 
 ## 6. 小規模なローカル LLM
 
-- reader には読み取り系の30ツールだけが見えます。それでも多い場合は、`context_resolve` → `skill_get` → `skill_resolve_for_tool` → `prerequisite_ack` → `experience_register` だけを使うよう Bootstrap Skill で指示してください。
+- reader には読み取り系の40ツールだけが見えます。それでも多い場合は、`context_resolve` → `skill_get` → `skill_resolve_for_tool` → `prerequisite_ack` → `experience_register` だけを使うよう Bootstrap Skill で指示してください。
 - 結果には理由（`reasons`、`matched_terms`）と次の手順（`next`）が付いているので、判断しやすくなっています。
 - **小規模なローカル LLM での Skill 検索・ツール選択・Context Resolver の精度は未検証です**（[TEST_REPORT.md](TEST_REPORT.md)）。
 
