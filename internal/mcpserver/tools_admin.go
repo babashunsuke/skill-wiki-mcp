@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/syun/skill-wiki-mcp/internal/auth"
+	"github.com/syun/skill-wiki-mcp/internal/version"
 
 	"github.com/syun/skill-wiki-mcp/internal/store"
 )
@@ -95,7 +96,7 @@ func (s *Server) handleServerStatus(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 	return nil, ServerStatusOutput{
 		Service:           "skill-wiki-mcp",
-		Version:           serverVersion,
+		Version:           version.String(),
 		UptimeSeconds:     int64(time.Since(s.startedAt).Seconds()),
 		GitCommit:         s.repo.LatestCommit(ctx),
 		SkillCount:        counts.SkillCount,
