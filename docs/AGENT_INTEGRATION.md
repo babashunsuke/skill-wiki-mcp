@@ -1,6 +1,6 @@
 # AGENT_INTEGRATION
 
-> **Verification status:** Apart from the Claude Code MCP connection (§5), **nothing in this document has been tested with a real agent (not verified)**. The agents' versions and official documentation were also not checked when this was written (2026-12-12). Do not fill in the "to be confirmed" items by guesswork; add them once confirmed.
+> **Verification status (2026-12-14):** Claude Code, Codex, Hermes and Pi were connected to a real server with a reader token (§5, [TEST_REPORT.md](TEST_REPORT.md)). Kiro is **not verified** (not logged in on the test machine). Small local LLMs were used only to drive Hermes and Pi; their accuracy is not evaluated (§6).
 
 ## 1. Connection common to all agents
 
@@ -34,7 +34,7 @@ skill-wiki-mcp bootstrap-skills -dir <the agent's skills directory>
 skill-wiki-mcp bootstrap-skills -dir <dir> -only skill-wiki-context,skill-wiki-tool-preparation
 ```
 
-For ordinary agents, four are enough: `skill-wiki-context`, `skill-wiki-discovery`, `skill-wiki-tool-preparation` and `skill-wiki-experience`. Give `skill-wiki-ingest` and `skill-wiki-maintenance` only to the agent in charge of administration. If much of the work spans several technologies, add `semantic-context-resolution` and `knowledge-graph-query`. `ontology-discovery`, `ontology-ingest` and `ontology-maintenance` are for whoever curates the graph (none of these combinations has been **verified** with a real agent). The same Skills are also registered in the server's `skill-wiki` project, so updates can be fetched with `skill_get`.
+For ordinary agents, four are enough: `skill-wiki-context`, `skill-wiki-discovery`, `skill-wiki-tool-preparation` and `skill-wiki-experience`. Give `skill-wiki-ingest` and `skill-wiki-maintenance` only to the agent in charge of administration. If much of the work spans several technologies, add `semantic-context-resolution` and `knowledge-graph-query`. `ontology-discovery`, `ontology-ingest` and `ontology-maintenance` are for whoever curates the graph (the four basic Skills were loaded by Claude Code, Hermes and Pi; the larger combinations are **not verified**). The same Skills are also registered in the server's `skill-wiki` project, so updates can be fetched with `skill_get`.
 
 ## 3. Clients without Skills Extension support
 
@@ -51,51 +51,63 @@ Clients that do not support `skills/list` can do the same with the server's own 
 
 This server cannot stop calls to other MCP servers. If enforcement is needed, call `skill_resolve_for_tool` from the agent's pre-tool-use hook and stop when it returns `ready: false`. In agents without hooks, only the instructions in the Bootstrap Skill `skill-wiki-tool-preparation` apply (they cannot enforce anything).
 
+For Claude Code, [`deploy/mcp-clients/claude-code-pretooluse.py`](../deploy/mcp-clients/README.md) does this (verified, §5). It keeps one context per Claude Code session, and its deny message tells the agent which prerequisite to read and the `context_id` for `prerequisite_ack`. Built-in tools are checked as server `builtin` (`Bash` → `builtin/bash`).
+
 ## 5. Per agent
 
-### Hermes
+Checked on 2026-12-14 (Ubuntu) against a server with a reader token. "Skills Extension" was checked with a logging proxy between client and server: none of the clients declares the extension in `initialize` or calls `skills/list` / `skills/get`, so all of them use the tools of §3. The server's own `skills/list` and `skills/get` were called directly and work. Exact commands are in [deploy/mcp-clients/README.md](../deploy/mcp-clients/README.md).
+
+### Claude Code (2.1.346)
 
 | Item | Status |
 |---|---|
-| How to connect over MCP | To be confirmed (not verified) |
-| Where local Skills go | To be confirmed (not verified) |
-| Skills Extension support | Not in the ext-skills list of supporting clients (as of 2026-12-12). Not verified |
-| Fallback via the server's own tools | Should work as in §3. Not verified |
-| Initialization at startup | To be confirmed (not verified) |
-| Pre-tool-use hooks | To be confirmed (not verified) |
-| Fetching and placing related files | Fetch with `skill_read_file` and save locally. Not verified |
+| How to connect over MCP | `claude mcp add -s user --transport http ...` or `.mcp.json` (`type: http`, `headers` with `${VAR}`). Verified |
+| Where local Skills go | `.claude/skills/<name>/SKILL.md` (project) or `~/.claude/skills/`. The four Bootstrap Skills were listed by the agent. Verified for the project directory |
+| Skills Extension support | No (protocol 2025-11-25, no extension declared) |
+| Fallback via the server's own tools | Works: `server_capabilities`, `context_resolve`, `skill_get`, `prerequisite_ack` |
+| Initialization at startup | No automatic call. The agent calls `context_resolve` when the Bootstrap Skill or the prompt says so |
+| Pre-tool-use hooks | PreToolUse hook verified: `Bash` was denied while a required prerequisite was pending; the agent read it with `skill_get`, called `prerequisite_ack` with the hook's `context_id`, and the retried call ran |
 
-### Pi
+Without `-s user`, `claude mcp add` registers the server for the current directory only (local scope).
 
-| Item | Status |
-|---|---|
-| How to connect over MCP | To be confirmed (not verified) |
-| Where local Skills go | Earlier documents say `.pi/skills/`. To be confirmed (not verified) |
-| Skills Extension support | Not in the ext-skills list of supporting clients (as of 2026-12-12). Not verified |
-| Fallback via the server's own tools | Should work as in §3. Not verified |
-| Initialization at startup | To be confirmed (not verified) |
-| Pre-tool-use hooks | To be confirmed (not verified) |
-| Fetching and placing related files | Fetch with `skill_read_file` and save locally. Not verified |
-
-### Kiro
+### Codex (codex-cli 0.177.3)
 
 | Item | Status |
 |---|---|
-| How to connect over MCP | To be confirmed (not verified) |
-| Where local Skills go | Earlier documents say `.kiro/skills/`. To be confirmed (not verified) |
-| Skills Extension support | The ext-skills list of supporting clients does not mention support (as of 2026-12-12). Not verified |
-| Fallback via the server's own tools | Should work as in §3. Not verified |
-| Initialization at startup | To be confirmed (not verified) |
-| Pre-tool-use hooks | To be confirmed (not verified) |
-| Fetching and placing related files | Fetch with `skill_read_file` and save locally. Not verified |
+| How to connect over MCP | `mcp_servers.<name>.url` and `bearer_token_env_var` in `config.toml` (or `codex mcp add --url ... --bearer-token-env-var ...`). Verified |
+| Where local Skills go | Not checked |
+| Skills Extension support | No (protocol 2025-06-18, no extension declared) |
+| Fallback via the server's own tools | Works: `server_capabilities`, `context_resolve`, `skill_get` |
+| Tool approval | Codex asks for approval before calling tools without annotations, and `codex exec` rejects those calls. With the `readOnlyHint` / `destructiveHint` annotations added after v0.6.0 the calls run without approval. For older servers set `mcp_servers.<name>.default_tools_approval_mode = "approve"` |
+| Initialization at startup / hooks | Not checked |
 
-### Claude Code / Codex
+### Hermes (hermes-agent 0.23.4)
 
-The ext-skills list of supporting clients does not mention Skills Extension support for Claude Code (as of 2026-12-12). Check the official documentation for where Skills go and how hooks work.
+| Item | Status |
+|---|---|
+| How to connect over MCP | `mcp_servers.<name>` with `url` and `headers` in `config.yaml`. `${VAR}` in headers is resolved from the profile's `.env` or a secret source, **not from the shell environment**; `hermes mcp test` does read the shell environment, so it can succeed while the agent fails to connect. Verified |
+| Where local Skills go | `skills/<category>/<name>/SKILL.md` in the profile (default profile `~/.hermes/skills/`). The four Bootstrap Skills appeared in `skills_list`. Verified with a separate profile |
+| Skills Extension support | No (protocol 2025-11-25, no extension declared) |
+| Fallback via the server's own tools | Works: `server_capabilities`, `context_resolve` |
+| Initialization at startup / hooks | Not checked |
 
-- **The Claude Code MCP connection is confirmed** (2026-12-13). Registered with `claude mcp add -s user --transport http skill-wiki http://<host>:<port>/mcp --header "Authorization: Bearer <token>"`; tool calls (list, register, search, publish) worked. Without `-s user`, the server is registered for that directory only (local scope).
-- Bootstrap Skill placement, initialization at startup and pre-tool-use hooks are not verified.
-- Codex is not verified.
+### Pi (1.10.0)
+
+| Item | Status |
+|---|---|
+| How to connect over MCP | `pi mcp add <name> --url ... --bearer-token-env-var ...` (`~/.pi/agent/mcp.json`, or `.pi/mcp.json` with `-l`; project files are read only in trusted projects or with `-a`). Verified |
+| Where local Skills go | `.pi/skills/` (project). The four Bootstrap Skills were listed together with the global ones. Verified |
+| Skills Extension support | No (protocol 2025-11-25, no extension declared) |
+| Fallback via the server's own tools | Works: `server_capabilities`, `context_resolve` |
+| Initialization at startup / hooks | Not checked |
+
+### Kiro (kiro-cli 3.6.2)
+
+| Item | Status |
+|---|---|
+| How to connect over MCP | Workspace `.kiro/settings/mcp.json` or `kiro-cli mcp add`. Not verified (not logged in on the test machine) |
+| Where local Skills go | Earlier documents say `.kiro/skills/`. Not verified |
+| Everything else | Not verified |
 
 ## 6. Small local LLMs
 
@@ -103,9 +115,9 @@ The ext-skills list of supporting clients does not mention Skills Extension supp
 - Results include reasons (`reasons`, `matched_terms`) and next steps (`next`) to make decisions easier.
 - **The accuracy of Skill search, tool selection and the Context Resolver with small local LLMs is not verified** ([TEST_REPORT.md](TEST_REPORT.md)).
 
-## 7. Verification steps (not done)
+## 7. Verification steps
 
-Check the following with each agent and record the results in this document and in TEST_REPORT.md.
+Check the following with each agent (done for Claude Code, Codex, Hermes and Pi on 2026-12-14; not for Kiro) and record the results in this document and in TEST_REPORT.md.
 
 1. Agent name and version, and the URL of the official documentation consulted
 2. `server_capabilities` can be called

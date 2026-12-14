@@ -2,6 +2,8 @@
 
 70 tools in all. **`tools/list` shows only the tools available at the token's highest role.** A reader sees only the 40 read tools. Every tool also checks, when called, the caller's permission on the target workspace / project.
 
+Tool annotations: the 40 read tools have `readOnlyHint: true`, except `context_resolve` and `prerequisite_ack`, which record a context or an acknowledgement (`readOnlyHint: false`, `destructiveHint: false`). Every tool has `openWorldHint: false`. Write tools have no other hints (clients treat them as possibly destructive). Clients such as Codex use these hints to decide whether to ask for approval.
+
 Roles: `reader` (= `readonly`) < `contributor` < `editor` < `reviewer` < `publisher` < `admin`
 
 ## Recommended flow (for small LLMs)

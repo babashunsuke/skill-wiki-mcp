@@ -1,6 +1,6 @@
 # BACKLOG — open items
 
-Updated: 2026-12-14 / Target: `main` 64ca720 (v0.6.0)
+Updated: 2026-12-14 / Target: `main` 8dc0765 (v0.6.0) + real agent checks
 
 This collects the "not verified", "not implemented" and "known limitation" notes spread across the documents, plus improvements noticed during implementation. See the linked documents for details.
 
@@ -10,11 +10,18 @@ Priority: **High** = affects use or safety / **Medium** = operations or quality 
 
 | # | Item | Priority | Reference |
 |---|---|---|---|
-| V1 | Real connections from Hermes / Pi / Kiro / Codex (how to connect over MCP, where Skills go, initialization at startup, hooks before tool use). **The Claude Code MCP connection is confirmed** (see below). For Claude Code, Bootstrap Skill placement and the behavior at startup and before tool use are still unconfirmed | High | [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) |
-| V2 | Use of the Skills Extension (`skills/list` / `skills/get`) from a real client | High | [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) |
-| V3 | Accuracy of Skill search, tool selection and `context_resolve` with small local LLMs (7B–14B class) | High | [TEST_REPORT.md](TEST_REPORT.md) |
+| V1 | Remaining agent checks: **Kiro** (not logged in on the test machine); Codex's Skills directory; startup initialization and pre-tool-use hooks in Codex, Hermes and Pi. **Claude Code, Codex, Hermes and Pi connect** and Claude Code's PreToolUse hook is verified (2026-12-14, see below) | High | [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) |
+| V2 | Use of the Skills Extension (`skills/list` / `skills/get`) from a real client. As of 2026-12-14 none of Claude Code, Codex, Hermes and Pi declares or calls it (they use `skill_list` / `skill_get`); the server side works when called directly. Re-check when clients add support | Medium | [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) |
+| V3 | Accuracy of Skill search, tool selection and `context_resolve` with small local LLMs (7B–14B class). Seen in the agent checks: `context_resolve` recommends Skills that match only short words such as "go" or "test" | High | [TEST_REPORT.md](TEST_REPORT.md) |
 | V4 | How well small local LLMs use the graph tools (`graph_*`, `ontology_*`) | Medium | [TEST_REPORT.md](TEST_REPORT.md) |
 | V5 | Following changes in the Skills Extension spec from Beta to Final | Medium | [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) |
+
+### Confirmed with real agents (2026-12-14)
+
+- Claude Code 2.1.346, Codex 0.177.3, Hermes 0.23.4 and Pi 1.10.0 connect with a reader token, see 40 tools, and call `server_capabilities`, `context_resolve` and `skill_get`. Bootstrap Skills load from `.claude/skills/`, the Hermes profile's `skills/` and `.pi/skills/`
+- Claude Code PreToolUse hook (`deploy/mcp-clients/claude-code-pretooluse.py`) denies a call until the bound prerequisite is acknowledged
+- Read tools carry `readOnlyHint`, so Codex calls them without asking for approval
+- Details: [TEST_REPORT.md](TEST_REPORT.md) "Real agent connections"
 
 ### Confirmed on a real machine (2026-12-13, Ubuntu, `.deb` 0.5.0+28.gcfaefd8)
 
@@ -74,6 +81,6 @@ Priority: **High** = affects use or safety / **Medium** = operations or quality 
 
 ## Suggested order
 
-1. **V1, V2** (real connections from Hermes / Pi / Kiro): top priority, because they are prerequisites for use
-2. **V3** (small LLM evaluation) and **T1, T2**
+1. **V1** (Kiro, and hooks in the other agents) and **V3** (search accuracy)
+2. **T1, T2**, then V2 once clients support the Skills Extension
 3. The remaining low-priority items

@@ -488,6 +488,31 @@ func TestDesignKnowledgeModel(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("read tools are annotated read-only", func(t *testing.T) {
+		tools, err := untrusted.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		additive := 0
+		for _, tl := range tools.Tools {
+			a := tl.Annotations
+			if a == nil || a.OpenWorldHint == nil || *a.OpenWorldHint {
+				t.Fatalf("%s: want openWorldHint false, got %+v", tl.Name, a)
+			}
+			if tl.Name == "context_resolve" || tl.Name == "prerequisite_ack" {
+				additive++
+				if a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
+					t.Errorf("%s records state: want readOnly false, destructive false, got %+v", tl.Name, a)
+				}
+			} else if !a.ReadOnlyHint {
+				t.Errorf("%s: want readOnlyHint true", tl.Name)
+			}
+		}
+		if additive != 2 {
+			t.Errorf("reader sees %d of context_resolve/prerequisite_ack, want 2", additive)
+		}
+	})
 }
 
 func strPtr(s string) *string { return &s }
