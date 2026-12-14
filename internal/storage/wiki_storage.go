@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/syun/skill-wiki-mcp/internal/security"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/security"
 )
 
 // WikiArticleRelPath returns the relative path inside RepoDir for a new Wiki

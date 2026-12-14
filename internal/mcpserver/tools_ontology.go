@@ -18,9 +18,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 // maxTurtleOutput bounds Turtle returned in one tool result.

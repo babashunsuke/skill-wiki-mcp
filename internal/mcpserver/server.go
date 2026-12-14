@@ -12,16 +12,16 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/syun/skill-wiki-mcp/internal/access"
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/config"
-	"github.com/syun/skill-wiki-mcp/internal/ingest"
-	"github.com/syun/skill-wiki-mcp/internal/search"
-	"github.com/syun/skill-wiki-mcp/internal/storage"
-	"github.com/syun/skill-wiki-mcp/internal/store"
-	"github.com/syun/skill-wiki-mcp/internal/version"
-	"github.com/syun/skill-wiki-mcp/internal/web"
-	"github.com/syun/skill-wiki-mcp/internal/wiki"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/access"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/config"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ingest"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/search"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/storage"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/version"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/web"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/wiki"
 )
 
 // Server bundles the MCP server with backing store, storage, and config.

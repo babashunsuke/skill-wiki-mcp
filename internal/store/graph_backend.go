@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
 )
 
 // GraphBackend is the storage interface the MCP tools, Web UI, and resolver

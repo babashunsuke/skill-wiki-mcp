@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/security"
-	"github.com/syun/skill-wiki-mcp/internal/storage"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/security"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/storage"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 // DefaultSchemaMD defines the Karpathy LLM Wiki schema, rules, and ingest workflow.

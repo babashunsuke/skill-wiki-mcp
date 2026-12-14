@@ -15,11 +15,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/security"
-	"github.com/syun/skill-wiki-mcp/internal/skillmd"
-	"github.com/syun/skill-wiki-mcp/internal/storage"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/security"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/skillmd"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/storage"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 // FileInput represents a single file transferred over MCP for skill registration.

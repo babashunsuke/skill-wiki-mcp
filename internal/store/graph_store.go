@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
 	"github.com/google/uuid"
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
 )
 
 // Entity and fact statuses.

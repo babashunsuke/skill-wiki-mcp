@@ -1,4 +1,4 @@
-module github.com/syun/skill-wiki-mcp
+module github.com/babashunsuke/skill-wiki-mcp
 
 go 1.26.0
 

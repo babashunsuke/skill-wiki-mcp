@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/syun/skill-wiki-mcp/internal/config"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/config"
 )
 
 // exitConfig is the exit status for a setup mistake (EX_CONFIG). The systemd

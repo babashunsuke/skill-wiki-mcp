@@ -9,10 +9,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/ingest"
-	"github.com/syun/skill-wiki-mcp/internal/store"
-	"github.com/syun/skill-wiki-mcp/internal/wiki"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ingest"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/wiki"
 )
 
 // IngestBeginInput defines parameters for ingest_begin.
