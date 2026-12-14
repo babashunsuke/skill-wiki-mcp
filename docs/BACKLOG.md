@@ -1,6 +1,6 @@
 # BACKLOG — 残件一覧
 
-更新日: 2026-12-12 / 対象: `main` 84b21f8
+更新日: 2026-12-13 / 対象: `main` cfaefd8
 
 各文書に散らばっている「未検証」「未実装」「既知の制限」と、実装中に気づいた改善点をまとめたものです。詳細は各リンク先を参照してください。
 
@@ -10,11 +10,19 @@
 
 | # | 内容 | 優先度 | 参照 |
 |---|---|---|---|
-| V1 | Hermes / Pi / Kiro / Claude Code / Codex からの実機接続（MCP 接続方法、Skill の配置場所、起動時の初期化、ツール使用前フック） | 高 | [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) |
+| V1 | Hermes / Pi / Kiro / Codex からの実機接続（MCP 接続方法、Skill の配置場所、起動時の初期化、ツール使用前フック）。**Claude Code の MCP 接続は確認済み**（下記）。Claude Code でも、Bootstrap Skill の配置と、起動時・ツール使用前の動作は未確認 | 高 | [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) |
 | V2 | 実クライアントからの Skills Extension（`skills/list` / `skills/get`）の利用 | 高 | [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) |
 | V3 | 小規模ローカル LLM（7B〜14B クラス）での Skill 検索・ツール選択・`context_resolve` の精度評価 | 高 | [TEST_REPORT.md](TEST_REPORT.md) |
 | V4 | 小規模ローカル LLM でのグラフ系ツール（`graph_*`、`ontology_*`）の使いこなし | 中 | [TEST_REPORT.md](TEST_REPORT.md) |
 | V5 | Skills Extension 仕様の Beta → Final 変更点への追従確認 | 中 | [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) |
+
+### 実機で確認済み（2026-12-13、Ubuntu、`.deb` 0.5.0+28.gcfaefd8）
+
+- `.deb` の新規インストールと上書きインストール（設定ファイルを置き換えた場合も含む）、systemd での起動、インストール時に作られる admin トークン
+- 設定の不備（`token_hash` が初期値、ポートが使用中）で、`systemctl status` に `setup:` の案内が出て、終了コード 78 で止まる
+- Claude Code（Streamable HTTP、user scope）から、`server_capabilities`・`skill_list`・`skill_register`・`skill_search`（日本語）・`skill_publish`
+- reader トークン: 読み取り用のツール 40 個だけが見え、書き込み用のツールは直接呼んでも `unknown tool` で拒否される
+- `server_capabilities` と `-version` で、ビルドしたバージョン（`git describe`）が表示される
 
 ## 2. テストの不足
 
@@ -58,9 +66,15 @@
 |---|---|---|---|
 | O1 | GitHub Actions に Node.js 20 の非推奨警告が出ている（`actions/checkout@v4` など）。新しいメジャー版が出たら更新する | 低 | `.github/workflows/` |
 | O2 | Web UI が htmx を unpkg から読み込んでいる。閉じたネットワークでは同梱が必要 | 低 | `internal/web/web.go` |
+| O3 | GitHub の最新リリースが v0.5.0 のままで、`.deb` が添付されていない（PR #6〜#13 が入っていない）。タグを打てば release ワークフローが `.deb` も添付する | 中 | `.github/workflows/release.yml` |
+| O4 | `/ui/`（最後にスラッシュあり）が 404 になる。`/ui` は動く | 低 | `internal/web/web.go` |
+| O5 | 1つのトークンの追加・削除にも、設定ファイルの編集と再起動が要る（`skill-wiki-mcp token` は貼り付ける行を出すだけ） | 低 | [SETUP.md](SETUP.md) |
+| O6 | ~~初期設定が分かりにくい~~ **解消済み**: 起動に失敗したら `systemctl status` に `setup:` の案内（PR #10）、インストール時に admin トークンを作成、`skill-wiki-mcp token`（PR #11） | — | [SETUP.md](SETUP.md) |
+| O7 | ~~バージョンが `0.5.0` 固定で表示される~~ **解消済み**: ビルドしたときの `git describe` を表示、`-version` を追加（PR #13） | — | — |
 
 ## 推奨する着手順
 
-1. **V1・V2**（実機接続）: 利用開始の前提になるため最優先
-2. **V3**（小規模 LLM の評価）と **T1・T2**
-3. その他の低優先度項目
+1. **V1・V2**（Hermes / Pi / Kiro からの実機接続）: 利用開始の前提になるため最優先
+2. **O3**（リリースの作成）: 実機確認に使う `.deb` を配れるようにする
+3. **V3**（小規模 LLM の評価）と **T1・T2**
+4. その他の低優先度項目
