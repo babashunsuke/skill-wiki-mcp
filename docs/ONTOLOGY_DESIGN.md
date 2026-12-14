@@ -1,55 +1,55 @@
-# ONTOLOGY_DESIGN.md — オントロジー設計
+# ONTOLOGY_DESIGN.md — ontology design
 
-対象: `feat/ontology-graph`（migration 004）
+Target: `feat/ontology-graph` (migration 004)
 
-## 1. 目的と範囲
+## 1. Purpose and scope
 
-Skill / Wiki / Experience / MCP ツールなどの知識を、**種類（クラス）** と **関係（プロパティ）** で記述できるようにする。
-既存の機能は作り直さず、上に積み増す。
+Make it possible to describe knowledge such as Skills, wiki articles, experiences and MCP tools in terms of **kinds (classes)** and **relations (properties)**.
+Existing features are not rebuilt; this is layered on top of them.
 
-| 標準 | 今回の扱い | 状態 |
+| Standard | How it is used here | Status |
 |---|---|---|
-| RDF 1.1 | 内部データを S-P-O で保持し、Turtle で入出力 | 実装（Turtle はサブセット。下記） |
-| RDFS | `rdfs:Class`、`rdfs:subClassOf`、`rdfs:domain` / `rdfs:range`、`rdfs:label`（ja/en） | 実装 |
-| SKOS | Knowledge Domain を `skos:ConceptScheme` / `skos:Concept` として出力（`prefLabel` ja/en、`altLabel`、`broader`、`related`） | 実装（出力のみ。SKOS の取り込みは未実装） |
-| OWL 2 | `owl:SymmetricProperty`、`owl:TransitiveProperty`、`owl:IrreflexiveProperty`、`owl:inverseOf`、`owl:deprecated` | 一部実装。推論は OWL 2 RL 規則のサブセット（`prp-symp`、`prp-trp`、`prp-inv1/2`） |
-| SHACL | domain / range / リテラル種別 / 非反射 / 非循環 / 矛盾の検査 | **SHACL 風の検査**。SHACL プロセッサではない |
-| SPARQL | トリプルパターン（BGP）の結合のみ | **SPARQL ではない**。OPTIONAL / UNION / FILTER / プロパティパスなし |
-| PROV-O | `prov:Entity` / `prov:Activity` / `prov:Agent` / `prov:Plan` を再利用。出力時の来歴は `prov:wasDerivedFrom`、`prov:generatedAtTime`、`prov:wasAttributedTo` | 実装 |
+| RDF 1.1 | Internal data is held as S-P-O and imported / exported as Turtle | Implemented (Turtle is a subset; see below) |
+| RDFS | `rdfs:Class`, `rdfs:subClassOf`, `rdfs:domain` / `rdfs:range`, `rdfs:label` (ja/en) | Implemented |
+| SKOS | Knowledge domains are exported as `skos:ConceptScheme` / `skos:Concept` (`prefLabel` ja/en, `altLabel`, `broader`, `related`) | Implemented (export only; SKOS import is not implemented) |
+| OWL 2 | `owl:SymmetricProperty`, `owl:TransitiveProperty`, `owl:IrreflexiveProperty`, `owl:inverseOf`, `owl:deprecated` | Partly implemented. Inference is a subset of OWL 2 RL rules (`prp-symp`, `prp-trp`, `prp-inv1/2`) |
+| SHACL | Checks for domain / range / literal kind / irreflexivity / acyclicity / contradiction | **SHACL-like checks**. Not a SHACL processor |
+| SPARQL | Joins of triple patterns (BGP) only | **Not SPARQL**. No OPTIONAL / UNION / FILTER / property paths |
+| PROV-O | Reuses `prov:Entity` / `prov:Activity` / `prov:Agent` / `prov:Plan`. Exported provenance uses `prov:wasDerivedFrom`, `prov:generatedAtTime`, `prov:wasAttributedTo` | Implemented |
 
-**OWL / SHACL / SPARQL への完全準拠は主張しない。** 実装している範囲は上の表のとおり。
+**Full conformance to OWL / SHACL / SPARQL is not claimed.** What is implemented is listed in the table above.
 
-## 2. 名前空間
+## 2. Namespaces
 
-| 接頭辞 | IRI | 用途 |
+| Prefix | IRI | Use |
 |---|---|---|
-| `swo:` | `urn:skill-wiki:onto:` | このサービスの語彙 |
-| `prov:` | `http://www.w3.org/ns/prov#` | 来歴（既存標準を再利用） |
-| `dcterms:` | `http://purl.org/dc/terms/` | `isPartOf`、`isReplacedBy` |
-| `skos:` | `http://www.w3.org/2004/02/skos/core#` | ドメイン、別名 |
-| ドメイン | `urn:skill-wiki:domain:<既存のドメインID>` | 既存 ID をそのまま使う |
-| エンティティ | `urn:skill-wiki:ws:<workspace>:e:<key>` | Workspace ごとの個体 |
+| `swo:` | `urn:skill-wiki:onto:` | This service's vocabulary |
+| `prov:` | `http://www.w3.org/ns/prov#` | Provenance (reusing the standard) |
+| `dcterms:` | `http://purl.org/dc/terms/` | `isPartOf`, `isReplacedBy` |
+| `skos:` | `http://www.w3.org/2004/02/skos/core#` | Domains, aliases |
+| Domain | `urn:skill-wiki:domain:<existing domain ID>` | Existing IDs are used as is |
+| Entity | `urn:skill-wiki:ws:<workspace>:e:<key>` | Individuals per workspace |
 
-標準語彙の項目（`external = 1`）は変更できない（`update_*` を拒否する）。Turtle 出力では再定義せず `rdfs:isDefinedBy` だけを出す。
+Terms from standard vocabularies (`external = 1`) cannot be changed (`update_*` is rejected). Turtle export does not redefine them; it emits only `rdfs:isDefinedBy`.
 
-## 3. クラスとインスタンスを分ける
+## 3. Keep classes and instances apart
 
-- **クラス**（`onto_classes`）は全 Workspace 共通の語彙。データを含まない。
-- **インスタンス**（`graph_entities`）は Workspace に属する個体。必ずクラスを1つ持つ。
-- クラスの追加・変更はガバナンス（§6）を通す。個体は Agent が提案できる。
+- **Classes** (`onto_classes`) are a vocabulary shared by all workspaces. They contain no data.
+- **Instances** (`graph_entities`) are individuals belonging to a workspace. Each has exactly one class.
+- Adding or changing classes goes through governance (§6). Agents can propose individuals.
 
-## 4. 分類階層とクラス継承を混同しない
+## 4. Do not confuse the classification hierarchy with class inheritance
 
-| 階層 | 意味 | 保存先 | 用途 |
+| Hierarchy | Meaning | Stored in | Use |
 |---|---|---|---|
-| `rdfs:subClassOf` | 「A は B の一種」（Framework は Software の一種） | `onto_subclass` | domain/range 検査、クラス絞り込み検索 |
-| `skos:broader` | 「A は B という分野に含まれる」（gstreamer は video-processing の下） | `domains.parent_id` | Skill / Wiki の分類・絞り込み |
+| `rdfs:subClassOf` | "A is a kind of B" (a Framework is a kind of Software) | `onto_subclass` | domain/range checks, class-filtered search |
+| `skos:broader` | "A falls under the field B" (gstreamer is under video-processing) | `domains.parent_id` | Classifying and filtering Skills / wiki articles |
 
-両者は別のテーブル・別の API にある。Knowledge Domain はクラスにはしない。
+The two live in different tables and different APIs. Knowledge domains are not made into classes.
 
-## 5. 初期オントロジー
+## 5. Initial ontology
 
-### クラス（`rdfs:subClassOf`）
+### Classes (`rdfs:subClassOf`)
 
 ```
 prov:Entity
@@ -68,71 +68,71 @@ swo:Technology
 swo:Task, swo:MCPTool, swo:Failure, swo:Solution, swo:Project
 ```
 
-Skill の種類 → クラス: `policy` → `swo:Policy`、`prerequisite` → `swo:Prerequisite`、`workflow` → `swo:Workflow`、それ以外 → `swo:Skill`。
+Skill type → class: `policy` → `swo:Policy`, `prerequisite` → `swo:Prerequisite`, `workflow` → `swo:Workflow`, anything else → `swo:Skill`.
 
-### プロパティ
+### Properties
 
-| ID | 性質 | range | 備考 |
+| ID | Characteristics | range | Notes |
 |---|---|---|---|
-| `swo:uses` | 非反射 | `swo:Technology` | |
-| `swo:requires` | 推移・非反射・非循環 | | |
-| `swo:dependsOn` | 推移・非反射・非循環 | | `skill_relations.depends_on` を反映 |
-| `swo:implements` / `swo:supports` | 非反射 | | |
-| `swo:runsOn` / `swo:verifiedOn` | 非反射 | `swo:Technology` | |
-| `swo:compatibleWith` | 対称・非反射 | | |
-| `swo:conflictsWith` | 対称・非反射 | | `compatibleWith` と同時に立つと矛盾として報告 |
-| `swo:governedBy` | 非反射 | `swo:Policy` | **表示と検索のため。認可には使わない** |
-| `swo:requiresBefore` | 非反射 | `swo:Prerequisite` | 表示と検索のため |
-| `swo:solves` | 非反射 | `swo:Failure` | |
-| `prov:wasDerivedFrom` | 非反射 | | Wiki → 出典 Skill |
-| `dcterms:isPartOf` | 推移・非反射・非循環 | | Skill → Project、Tool → Server |
-| `swo:relatedTo` | 対称 | | 特定の関係が無いときの弱い関連 |
-| `swo:supersedes` | 非反射・非循環 | | |
-| `swo:about` | 非反射 | | Experience / 記事の対象 |
-| `swo:version` | データ型（`xsd:string`） | | |
+| `swo:uses` | irreflexive | `swo:Technology` | |
+| `swo:requires` | transitive, irreflexive, acyclic | | |
+| `swo:dependsOn` | transitive, irreflexive, acyclic | | Mirrors `skill_relations.depends_on` |
+| `swo:implements` / `swo:supports` | irreflexive | | |
+| `swo:runsOn` / `swo:verifiedOn` | irreflexive | `swo:Technology` | |
+| `swo:compatibleWith` | symmetric, irreflexive | | |
+| `swo:conflictsWith` | symmetric, irreflexive | | Reported as a contradiction when it holds together with `compatibleWith` |
+| `swo:governedBy` | irreflexive | `swo:Policy` | **For display and search. Never used for authorization** |
+| `swo:requiresBefore` | irreflexive | `swo:Prerequisite` | For display and search |
+| `swo:solves` | irreflexive | `swo:Failure` | |
+| `prov:wasDerivedFrom` | irreflexive | | Wiki → source Skill |
+| `dcterms:isPartOf` | transitive, irreflexive, acyclic | | Skill → Project, Tool → Server |
+| `swo:relatedTo` | symmetric | | Weak relation when no specific one applies |
+| `swo:supersedes` | irreflexive, acyclic | | |
+| `swo:about` | irreflexive | | Subject of an experience / article |
+| `swo:version` | datatype (`xsd:string`) | | |
 
-「非循環（acyclic）」は OWL の公理ではなく、このサービスの制約。提案時に循環を作る事実を拒否する。
+"Acyclic" is not an OWL axiom but a constraint of this service. Facts that would create a cycle are rejected when proposed.
 
-## 6. ガバナンス
+## 6. Governance
 
 ```
-提案 (contributor) ──► レビュー (reviewer) ──► 公開 (publisher) ──► 新バージョン
-ontology_propose        ontology_review          ontology_publish
-                         承認 = 下書き             スナップショット保存
+proposal (contributor) ──► review (reviewer) ──► publish (publisher) ──► new version
+ontology_propose            ontology_review         ontology_publish
+                            approval = draft        snapshot saved
 ```
 
-- 種類: `add_class` / `update_class` / `deprecate_class` / `add_property` / `update_property` / `deprecate_property`（スキーマ）、`merge_entities` / `add_synonym`（個体）。
-- **スキーマ変更は全 Workspace に効くため、レビューと公開には `*` Workspace の権限が要る。** 個体の提案は、その Workspace の reviewer が承認し、承認と同時に反映する。
-- 提案時に検証する: CURIE 形式、存在確認、親・domain・range・逆プロパティの存在、`subClassOf` の循環。
-- **既存定義の再利用を促す。** ID やラベル（ja/en）が既存の項目と一致すると警告を返す。スキーマ変更には `rationale`（既存では足りない理由）が必須。
-- 自分の提案は承認できない（admin を除く）。
-- **承認済み未公開 = 下書き。** スキーマには入らない。`ontology_publish` が承認順に適用し、結果のスキーマを検証してから `onto_versions` にスナップショットを保存する。
-- **廃止と移行:** `deprecate_*` に `replaced_by` を付ける。`migrate: true` なら公開時に既存の事実・個体を置き換え先へ書き換える。
-- **影響分析:** `ontology_validate` の `term` で、利用中の個体・事実の数（呼び出し元に見える範囲だけ）、サブクラス、参照しているプロパティ、関連する未決提案を返す。
-- **ロールバック:** `rollback_to` で過去のスナップショットを新しいバージョンとして復元する。後から増えた項目は削除せず廃止にする（既存の事実が参照を失わないように）。事実の書き戻しはしない。
+- Kinds: `add_class` / `update_class` / `deprecate_class` / `add_property` / `update_property` / `deprecate_property` (schema), `merge_entities` / `add_synonym` (individuals).
+- **Schema changes affect every workspace, so reviewing and publishing them requires permission on the `*` workspace.** Individual proposals are approved by a reviewer of that workspace and take effect on approval.
+- Checked at proposal time: CURIE form, existence, existence of parents / domain / range / inverse property, `subClassOf` cycles.
+- **Reuse of existing definitions is encouraged.** A warning is returned when the ID or a label (ja/en) matches an existing term. Schema changes require a `rationale` (why the existing terms are not enough).
+- You cannot approve your own proposal (except admin).
+- **Approved but unpublished = draft.** It is not in the schema. `ontology_publish` applies drafts in approval order, validates the resulting schema, then saves a snapshot in `onto_versions`.
+- **Deprecation and migration:** give `deprecate_*` a `replaced_by`. With `migrate: true`, publishing rewrites existing facts and individuals to the replacement.
+- **Impact analysis:** `term` in `ontology_validate` returns the number of individuals and facts using it (only those visible to the caller), subclasses, referencing properties and related open proposals.
+- **Rollback:** `rollback_to` restores a past snapshot as a new version. Terms added later are deprecated rather than deleted (so existing facts do not lose their references). Facts are not rewritten.
 
-## 7. 推論
+## 7. Inference
 
-- `ontology.Reasoner` インターフェース。内蔵の `RuleReasoner`（名前 `builtin-owl2rl-subset`）が対称・推移・逆を不動点まで適用する。上限は 20,000 件。
-- 前提にするのは **承認済み・明示・有効期間内** の事実だけ。提案中の事実や推論結果の連鎖は使わない（推論結果同士の連鎖は不動点計算の内部でのみ使う）。
-- 推論結果は `graph_facts.inferred = 1` で保存する。`rule` と `justification_json`（前提の事実 ID）を持つ。
-- 非反射なプロパティで自己ループになる推論は作らない（検証で報告する）。
-- 再計算するタイミング: 事実のレビュー後、個体の統合後、システムグラフの同期後、オントロジー公開後。
-- 外部推論器は `Reasoner` を実装すれば差し替えられる。
+- The `ontology.Reasoner` interface. The built-in `RuleReasoner` (named `builtin-owl2rl-subset`) applies symmetric, transitive and inverse rules to a fixed point, up to 20,000 results.
+- Only **approved, explicit facts within their validity period** are premises. Proposed facts and chains of inferred results are not used (chaining inferred results happens only inside the fixed-point computation).
+- Inferred results are stored with `graph_facts.inferred = 1`, with `rule` and `justification_json` (IDs of the premise facts).
+- Inference never creates self-loops for irreflexive properties (validation reports them).
+- Recomputed after: fact reviews, entity merges, system graph syncs, ontology publishes.
+- An external reasoner can be plugged in by implementing `Reasoner`.
 
-## 8. 検証（SHACL 風）
+## 8. Validation (SHACL-like)
 
-`ontology.ValidateSchema` と `ontology.ValidateFacts`:
+`ontology.ValidateSchema` and `ontology.ValidateFacts`:
 
-| コード | 内容 |
+| Code | Meaning |
 |---|---|
-| `unknown_property` / `unknown_parent` / `unknown_domain` / `unknown_range` / `unknown_inverse` | 未定義の語彙 |
-| `domain_violation` / `range_violation` | 主語・目的語のクラスが合わない（サブクラスは許可） |
-| `literal_expected` / `resource_expected` | データ型プロパティと関係プロパティの取り違え |
-| `irreflexive` | 自己参照 |
-| `cycle` / `subclass_cycle` | 非循環プロパティ・クラス階層の循環 |
-| `contradiction` | `compatibleWith` と `conflictsWith` の両立 |
-| `deprecated_property` | 廃止語彙の使用（置き換え先を提示） |
-| `dangling_subject` / `dangling_object` | 参照先がない |
+| `unknown_property` / `unknown_parent` / `unknown_domain` / `unknown_range` / `unknown_inverse` | Undefined vocabulary |
+| `domain_violation` / `range_violation` | Subject or object class does not fit (subclasses allowed) |
+| `literal_expected` / `resource_expected` | Datatype and object properties mixed up |
+| `irreflexive` | Self-reference |
+| `cycle` / `subclass_cycle` | Cycle in an acyclic property or in the class hierarchy |
+| `contradiction` | `compatibleWith` and `conflictsWith` both hold |
+| `deprecated_property` | Use of a deprecated term (the replacement is suggested) |
+| `dangling_subject` / `dangling_object` | Missing referent |
 
-**検証はデータ品質の確認であり、アクセス制御ではない。**
+**Validation checks data quality; it is not access control.**

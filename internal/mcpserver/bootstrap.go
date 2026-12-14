@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	bootstrapskills "github.com/syun/skill-wiki-mcp/bootstrap-skills"
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	bootstrapskills "github.com/babashunsuke/skill-wiki-mcp/bootstrap-skills"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 // BootstrapProject is the project (in the default workspace) that holds the

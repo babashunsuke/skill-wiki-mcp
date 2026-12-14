@@ -9,10 +9,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/security"
-	"github.com/syun/skill-wiki-mcp/internal/storage"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/security"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/storage"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 func (s *Server) registerResources() {

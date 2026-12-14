@@ -14,8 +14,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 const graphAdvisory = "Graph relations are informational. They never grant or deny an action; required policies and prerequisites are listed by explicit rules."

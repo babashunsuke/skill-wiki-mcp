@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
 )
 
 // CreateEntityResult is returned by CreateEntity.

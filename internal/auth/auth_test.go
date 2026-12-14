@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/syun/skill-wiki-mcp/internal/config"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/config"
 )
 
 func TestAuthenticatorMiddleware(t *testing.T) {

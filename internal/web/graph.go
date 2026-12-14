@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/access"
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/access"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 func (h *Handler) registerGraphRoutes(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {

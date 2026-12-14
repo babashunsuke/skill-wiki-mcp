@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/syun/skill-wiki-mcp/internal/config"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/config"
 )
 
 // Role represents an authorization role.

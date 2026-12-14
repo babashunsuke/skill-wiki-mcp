@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/syun/skill-wiki-mcp/internal/mcpserver"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/mcpserver"
 )
 
 func TestPhase3SkillLifecycleAndPublish(t *testing.T) {

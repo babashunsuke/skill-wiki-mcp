@@ -1,31 +1,31 @@
-# SKILLS_EXTENSION（SEP-2640 対応）
+# SKILLS_EXTENSION (SEP-2640 support)
 
-## 対象仕様
+## Target specification
 
-| 項目 | 内容 |
+| Item | Value |
 |---|---|
-| 拡張 ID | `io.modelcontextprotocol/skills` |
-| SEP | SEP-2640（Final） |
-| 仕様本文 | modelcontextprotocol/ext-skills `specification/beta/skills.mdx`、`schema/beta/schema.ts` |
-| 基本プロトコル | `2026-07-28` |
-| SDK | `github.com/modelcontextprotocol/go-sdk` v1.9.1（Skills Extension 未対応） |
+| Extension ID | `io.modelcontextprotocol/skills` |
+| SEP | SEP-2640 (Final) |
+| Spec text | modelcontextprotocol/ext-skills `specification/beta/skills.mdx`, `schema/beta/schema.ts` |
+| Base protocol | `2026-07-28` |
+| SDK | `github.com/modelcontextprotocol/go-sdk` v1.9.1 (no Skills Extension support) |
 
-確認日: 2026-12-12。仕様は Beta なので変わる可能性があります。変更されたら `internal/mcpserver/sep2640.go` を見直してください。
+Checked on 2026-12-12. The spec is Beta and may change. If it does, review `internal/mcpserver/sep2640.go`.
 
-## 実装
+## Implementation
 
-`initialize` の応答で、拡張 `io.modelcontextprotocol/skills` を `{"directoryRead": true}` 付きで宣言します。
+The `initialize` response declares the extension `io.modelcontextprotocol/skills` with `{"directoryRead": true}`.
 
-| メソッド | 処理 |
+| Method | Behavior |
 |---|---|
-| `skills/list` | `cursor` によるページング（50件）、`nextCursor` |
-| `skills/get` | `uri`（`skill://{project}/{slug}/SKILL.md`）で1件 |
-| `resources/directory/read` | Skill 内のディレクトリ一覧。ディレクトリは `mimeType: "inode/directory"`、URI の末尾に `/` を付けない |
-| `resources/read` | 標準のリソース読み取り（`skill://` テンプレート） |
+| `skills/list` | Paging by `cursor` (50 per page), `nextCursor` |
+| `skills/get` | One Skill by `uri` (`skill://{project}/{slug}/SKILL.md`) |
+| `resources/directory/read` | Directory listing inside a Skill. Directories have `mimeType: "inode/directory"` and no trailing `/` in the URI |
+| `resources/read` | Standard resource read (`skill://` template) |
 
-結果には必須の `resultType: "complete"`、`ttlMs`（60000）、`cacheScope` を付けます。`cacheScope` は `"private"` です。結果が呼び出し元の権限で変わるので、共有キャッシュで使い回されないようにしています。
+Results carry the required `resultType: "complete"`, `ttlMs` (60000) and `cacheScope`. `cacheScope` is `"private"`: results depend on the caller's permissions, so they must not be reused from a shared cache.
 
-Skill エントリの形:
+Shape of a Skill entry:
 
 ```json
 {
@@ -38,18 +38,18 @@ Skill エントリの形:
 }
 ```
 
-- `frontmatter` は SKILL.md の YAML をそのまま（JSON 型に変換して）返します。
-- 配信するのは**公開済み（published）で、呼び出し元が読める Skill だけ**です。ドラフトや承認待ちの方針は出しません。
-- 配信するバージョンは `published_version` です。Skill を更新しても、再公開するまで標準クライアントには古いバージョンが見え続けます（`resources/read` も同じ）。
-- 仕様の要件（URI の最後のパス要素 = `frontmatter.name`、`description` あり、512 リソース以下、16 MiB 以下）を満たさない Skill はエントリに含めません。`skill_publish` は公開時に Agent Skills 形式を検証するので、通常はこの状態になりません。
-- 見つからない Skill、見えない Skill、不正な URI には `-32602`（Invalid params）を返します。見えない Skill と存在しない Skill は区別しません。
+- `frontmatter` is the SKILL.md YAML as is (converted to JSON types).
+- **Only published Skills the caller can read** are delivered. Drafts and policies pending approval are not.
+- The version delivered is `published_version`. After a Skill is updated, standard clients keep seeing the old version until it is published again (the same goes for `resources/read`).
+- Skills that do not meet the spec's requirements (last path segment of the URI = `frontmatter.name`, a `description`, at most 512 resources, at most 16 MiB) are left out of the entries. `skill_publish` validates the Agent Skills format at publish time, so this normally does not happen.
+- A missing Skill, a hidden Skill and an invalid URI all return `-32602` (Invalid params). Hidden and nonexistent Skills are not distinguished.
 
-## 本サービス独自の拡張との関係
+## Relation to this service's own extensions
 
-Workspace、Knowledge Domain、Skill 種別、方針、事前準備、ツール関連付け、コンテキストは**標準仕様に含めていません**。これらは独自の MCP Tools（`context_resolve` など）で提供し、標準仕様のメッセージは拡張していません。標準クライアントは Skills Extension だけで公開 Skill を使えます。そのほかの機能を使うときは独自ツールを呼びます。
+Workspaces, knowledge domains, Skill types, policies, prerequisites, tool associations and context are **not part of the standard**. They are provided by this server's own MCP tools (`context_resolve` and others), and the standard messages are not extended. Standard clients can use published Skills through the Skills Extension alone; other features require calling the server's own tools.
 
-## 未対応・未検証
+## Not supported / not verified
 
-- 変更通知（`notifications/...`）: 仕様に定義がないため実装していません。
-- 仕様の Beta から Final への変更点の追従: 未検証。
-- 実際のクライアント（Claude Code、Codex、Hermes、Pi、Kiro）からの Skills Extension の利用: **未検証**（[AGENT_INTEGRATION.md](AGENT_INTEGRATION.md)）。テストは自前の JSON-RPC 呼び出しで行っています。
+- Change notifications (`notifications/...`): not implemented, because the spec does not define them.
+- Following changes from the spec's Beta to Final: not verified.
+- Use of the Skills Extension from real clients (Claude Code, Codex, Hermes, Pi, Kiro): **not verified** ([AGENT_INTEGRATION.md](AGENT_INTEGRATION.md)). Tests use hand-written JSON-RPC calls.

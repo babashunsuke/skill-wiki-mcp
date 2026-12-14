@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/syun/skill-wiki-mcp/internal/security"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/security"
 )
 
 // Repo manages file storage and Git commits inside RepoDir.

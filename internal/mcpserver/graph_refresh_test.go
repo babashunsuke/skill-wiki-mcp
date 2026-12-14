@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/syun/skill-wiki-mcp/internal/config"
-	"github.com/syun/skill-wiki-mcp/internal/mcpserver"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/config"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/mcpserver"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 // TestGraphFreshnessAndReviewScopes covers two graph guarantees:

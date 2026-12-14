@@ -8,7 +8,7 @@ import (
 
 // version is set at link time by scripts/package.sh:
 //
-//	-ldflags "-X github.com/syun/skill-wiki-mcp/internal/version.version=v0.5.0-23-ge3d1aea"
+//	-ldflags "-X github.com/babashunsuke/skill-wiki-mcp/internal/version.version=v0.5.0-23-ge3d1aea"
 var version = ""
 
 // String returns the build version without a leading "v": the value set at

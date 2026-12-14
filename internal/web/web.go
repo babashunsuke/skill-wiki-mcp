@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/access"
-	"github.com/syun/skill-wiki-mcp/internal/auth"
-	"github.com/syun/skill-wiki-mcp/internal/search"
-	"github.com/syun/skill-wiki-mcp/internal/security"
-	"github.com/syun/skill-wiki-mcp/internal/skillmd"
-	"github.com/syun/skill-wiki-mcp/internal/storage"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/access"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/auth"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/search"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/security"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/skillmd"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/storage"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 // Handler serves the Web management UI under /ui.

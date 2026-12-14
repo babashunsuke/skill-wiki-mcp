@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/rdf"
 	"github.com/google/uuid"
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
-	"github.com/syun/skill-wiki-mcp/internal/rdf"
 )
 
 // Ontology namespaces. "swo:" is this service's vocabulary.

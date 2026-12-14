@@ -19,14 +19,14 @@
 
         <mxCell
             id="title"
-            value="skill-wiki-mcp システム全体構成"
+            value="skill-wiki-mcp system architecture"
             style="text;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=17;fontStyle=1;fontColor=#191919;"
             vertex="1"
             parent="1">
           <mxGeometry
               x="30"
               y="12"
-              width="301"
+              width="358"
               height="26"
               as="geometry"/>
         </mxCell>
@@ -58,19 +58,6 @@
         </mxCell>
         <mxCell
             id="n2"
-            value="Embedding API (OpenAI / Ollama)"
-            style="rounded=0;dashed=1;fillColor=#f5f5f5;strokeColor=#888888;whiteSpace=wrap;fontSize=12;fontColor=#191919;"
-            vertex="1"
-            parent="1">
-          <mxGeometry
-              x="990"
-              y="76"
-              width="200"
-              height="54"
-              as="geometry"/>
-        </mxCell>
-        <mxCell
-            id="n3"
             value="Caddy Reverse Proxy (HTTPS / SSE)"
             style="rounded=1;arcSize=10;fillColor=#e8f1fc;strokeColor=#257de0;whiteSpace=wrap;fontSize=12;fontColor=#191919;"
             vertex="1"
@@ -83,7 +70,7 @@
               as="geometry"/>
         </mxCell>
         <mxCell
-            id="n4"
+            id="n3"
             value="skill-wiki-mcp (Go / MCP / RBAC)"
             style="rounded=1;arcSize=10;fillColor=#e8f1fc;strokeColor=#257de0;whiteSpace=wrap;fontSize=12;fontColor=#191919;"
             vertex="1"
@@ -91,6 +78,19 @@
           <mxGeometry
               x="670"
               y="247"
+              width="200"
+              height="54"
+              as="geometry"/>
+        </mxCell>
+        <mxCell
+            id="n4"
+            value="Embedding API (OpenAI / Ollama)"
+            style="rounded=0;dashed=1;fillColor=#f5f5f5;strokeColor=#888888;whiteSpace=wrap;fontSize=12;fontColor=#191919;"
+            vertex="1"
+            parent="1">
+          <mxGeometry
+              x="990"
+              y="76"
               width="200"
               height="54"
               as="geometry"/>
@@ -135,74 +135,74 @@
               as="geometry"/>
         </mxCell>
         <mxCell
-            id="edge-5beea0db-ddfe-418a-82ae-17ce3ccb91bb"
+            id="edge-f6d3aa94-ba7d-4f70-ba4e-85a6c8b32dc7"
             value="Streamable HTTP + SEP-2640"
             style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
             edge="1"
             parent="1"
             source="n0"
-            target="n3">
+            target="n2">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="290" y="217"/><mxPoint x="290" y="274"/></Array></mxGeometry>
         </mxCell>
         <mxCell
-            id="edge-ef5d2c4f-d4fe-4622-9043-0e22f1d094fb"
+            id="edge-97d36317-e19e-4c51-9368-0d9c2042a969"
             value="HTTPS + Cookie/CSRF"
             style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
             edge="1"
             parent="1"
             source="n1"
-            target="n3">
+            target="n2">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="290" y="331"/><mxPoint x="290" y="274"/></Array></mxGeometry>
         </mxCell>
         <mxCell
-            id="edge-378a5099-146d-4b68-8492-83af04d26b1f"
+            id="edge-a5a38fbc-2d12-496c-9493-9b98a3cf6fb5"
             value="HTTP/SSE (flush -1)"
+            style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
+            edge="1"
+            parent="1"
+            source="n2"
+            target="n3">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell
+            id="edge-f00c7064-82e3-4a9c-bb50-04bf87d3a66f"
+            value="/v1/embeddings"
             style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
             edge="1"
             parent="1"
             source="n3"
             target="n4">
-          <mxGeometry relative="1" as="geometry"/>
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="930" y="274"/><mxPoint x="930" y="103"/></Array></mxGeometry>
         </mxCell>
         <mxCell
-            id="edge-cb6de3a1-f6ee-4a97-909f-37289db0d059"
+            id="edge-ce21c4a5-717d-4040-b2ea-1d3659527a39"
             value="HTML + HTMX"
             style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
             edge="1"
             parent="1"
-            source="n4"
+            source="n3"
             target="n5">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="930" y="274"/><mxPoint x="930" y="217"/></Array></mxGeometry>
         </mxCell>
         <mxCell
-            id="edge-466b6dd5-e34d-479e-908c-ce346e90053e"
+            id="edge-802f8cc3-5e08-4434-aff8-004ee9e7ea60"
             value="Search &amp; Metadata"
             style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
             edge="1"
             parent="1"
-            source="n4"
+            source="n3"
             target="n6">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="930" y="274"/><mxPoint x="930" y="331"/></Array></mxGeometry>
         </mxCell>
         <mxCell
-            id="edge-c73262d9-e739-4c9f-a091-47613409b2e0"
+            id="edge-1aa9f698-f0a5-4584-93ff-c2dafb15a1c7"
             value="3-Layer Markdown"
             style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
             edge="1"
             parent="1"
-            source="n4"
+            source="n3"
             target="n7">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="930" y="274"/><mxPoint x="930" y="445"/></Array></mxGeometry>
-        </mxCell>
-        <mxCell
-            id="edge-3bf5cc3f-d188-4daa-a583-21ff9fb174e9"
-            value="/v1/embeddings"
-            style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;strokeColor=#555555;fontColor=#191919;"
-            edge="1"
-            parent="1"
-            source="n4"
-            target="n2">
-          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="930" y="274"/><mxPoint x="930" y="103"/></Array></mxGeometry>
         </mxCell>
       </root>
     </mxGraphModel>

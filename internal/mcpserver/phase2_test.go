@@ -7,9 +7,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/syun/skill-wiki-mcp/internal/ingest"
-	"github.com/syun/skill-wiki-mcp/internal/mcpserver"
-	"github.com/syun/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ingest"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/mcpserver"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
 )
 
 func TestPhase2WikiAndIngestWorkflow(t *testing.T) {

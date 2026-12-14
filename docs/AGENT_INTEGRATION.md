@@ -1,14 +1,14 @@
 # AGENT_INTEGRATION
 
-> **検証状況:** この文書の内容は、どのエージェントについても**実機での接続テストを行っていません（未検証）**。各エージェントのバージョンと公式ドキュメントも、この文書を書いた時点（2026-12-12）では確認できていません。以下の「要確認」の項目は推測で埋めず、確認できたら追記してください。
+> **Verification status:** Apart from the Claude Code MCP connection (§5), **nothing in this document has been tested with a real agent (not verified)**. The agents' versions and official documentation were also not checked when this was written (2026-12-12). Do not fill in the "to be confirmed" items by guesswork; add them once confirmed.
 
-## 1. どのエージェントにも共通の接続方法
+## 1. Connection common to all agents
 
-本サーバーは標準の MCP（Streamable HTTP）サーバーです。Streamable HTTP とカスタムヘッダーに対応したクライアントなら接続できます。
+This server is a standard MCP (Streamable HTTP) server. Any client that supports Streamable HTTP and custom headers can connect.
 
-- エンドポイント: `http://<host>:8080/mcp`
-- ヘッダー: `Authorization: Bearer <token>`
-- 接続できたかの確認: `server_capabilities` を呼び、`your_role` と `your_workspaces` を見る
+- Endpoint: `http://<host>:8080/mcp`
+- Header: `Authorization: Bearer <token>`
+- To check the connection: call `server_capabilities` and look at `your_role` and `your_workspaces`
 
 ```json
 {
@@ -22,94 +22,94 @@
 }
 ```
 
-トークンは環境変数やシークレットストアに置き、Git にコミットしないでください。エージェントごとに別のトークンを発行すると、監査ログで区別でき、`trusted_environment` も環境ごとに管理できます。
+Keep tokens in environment variables or a secret store, and never commit them to Git. Issuing a separate token per agent lets you tell them apart in the audit log and manage `trusted_environment` per environment.
 
-## 2. Bootstrap Skills の配置（MCP 接続前）
+## 2. Installing the Bootstrap Skills (before connecting over MCP)
 
-「MCP から Skill を取る方法」を MCP から取る、という循環を避けるため、Bootstrap Skills はバイナリに入っています。
+To avoid the circularity of fetching "how to get Skills over MCP" over MCP, the Bootstrap Skills are embedded in the binary.
 
 ```sh
 skill-wiki-mcp bootstrap-skills -list
-skill-wiki-mcp bootstrap-skills -dir <エージェントの skills ディレクトリ>
+skill-wiki-mcp bootstrap-skills -dir <the agent's skills directory>
 skill-wiki-mcp bootstrap-skills -dir <dir> -only skill-wiki-context,skill-wiki-tool-preparation
 ```
 
-通常の利用エージェントには `skill-wiki-context`、`skill-wiki-discovery`、`skill-wiki-tool-preparation`、`skill-wiki-experience` の4つで十分です。`skill-wiki-ingest` と `skill-wiki-maintenance` は管理担当のエージェントだけに置いてください。複数の技術にまたがる作業が多い場合は `semantic-context-resolution` と `knowledge-graph-query` を追加します。`ontology-discovery`、`ontology-ingest`、`ontology-maintenance` はグラフを整備する担当向けです（いずれの組み合わせも、実際のエージェントでの動作は**未検証**です）。同じ Skill はサーバーの `skill-wiki` プロジェクトにも登録されるので、更新は `skill_get` で取得できます。
+For ordinary agents, four are enough: `skill-wiki-context`, `skill-wiki-discovery`, `skill-wiki-tool-preparation` and `skill-wiki-experience`. Give `skill-wiki-ingest` and `skill-wiki-maintenance` only to the agent in charge of administration. If much of the work spans several technologies, add `semantic-context-resolution` and `knowledge-graph-query`. `ontology-discovery`, `ontology-ingest` and `ontology-maintenance` are for whoever curates the graph (none of these combinations has been **verified** with a real agent). The same Skills are also registered in the server's `skill-wiki` project, so updates can be fetched with `skill_get`.
 
-## 3. Skills Extension に対応していないクライアント
+## 3. Clients without Skills Extension support
 
-`skills/list` に対応していないクライアントでも、独自ツールで同じことができます。
+Clients that do not support `skills/list` can do the same with the server's own tools.
 
-| Skills Extension | 代わりのツール |
+| Skills Extension | Alternative tool |
 |---|---|
-| `skills/list` | `skill_list` / `skill_search`（`publish_status: "published"`） |
+| `skills/list` | `skill_list` / `skill_search` (`publish_status: "published"`) |
 | `skills/get` | `skill_get` |
-| `resources/directory/read` | `skill_get` のファイル一覧 |
-| `resources/read` | `skill_read_file`（またはクライアントが対応していれば `resources/read`） |
+| `resources/directory/read` | The file list from `skill_get` |
+| `resources/read` | `skill_read_file` (or `resources/read` if the client supports it) |
 
-## 4. ツール使用前の確認（フック）
+## 4. Checks before tool use (hooks)
 
-本サーバーは他の MCP サーバーへの呼び出しを止められません。強制が必要なら、エージェントのツール使用前フックで `skill_resolve_for_tool` を呼び、`ready: false` なら止めてください。フックがないエージェントでは、Bootstrap Skill `skill-wiki-tool-preparation` による指示だけになります（強制力はありません）。
+This server cannot stop calls to other MCP servers. If enforcement is needed, call `skill_resolve_for_tool` from the agent's pre-tool-use hook and stop when it returns `ready: false`. In agents without hooks, only the instructions in the Bootstrap Skill `skill-wiki-tool-preparation` apply (they cannot enforce anything).
 
-## 5. エージェント別
+## 5. Per agent
 
 ### Hermes
 
-| 項目 | 状況 |
+| Item | Status |
 |---|---|
-| MCP 接続方法 | 要確認（未検証） |
-| ローカル Skill の配置場所 | 要確認（未検証） |
-| Skills Extension への対応 | ext-skills の対応クライアント一覧に記載なし（2026-12-12 時点）。未検証 |
-| 独自ツールによる代替 | §3 の方法で可能なはず。未検証 |
-| 起動時の初期化方法 | 要確認（未検証） |
-| ツール使用前フック | 要確認（未検証） |
-| 関連ファイルの取得・配置 | `skill_read_file` で取得し、ローカルに保存。未検証 |
+| How to connect over MCP | To be confirmed (not verified) |
+| Where local Skills go | To be confirmed (not verified) |
+| Skills Extension support | Not in the ext-skills list of supporting clients (as of 2026-12-12). Not verified |
+| Fallback via the server's own tools | Should work as in §3. Not verified |
+| Initialization at startup | To be confirmed (not verified) |
+| Pre-tool-use hooks | To be confirmed (not verified) |
+| Fetching and placing related files | Fetch with `skill_read_file` and save locally. Not verified |
 
 ### Pi
 
-| 項目 | 状況 |
+| Item | Status |
 |---|---|
-| MCP 接続方法 | 要確認（未検証） |
-| ローカル Skill の配置場所 | 既存文書では `.pi/skills/` と記載。要確認（未検証） |
-| Skills Extension への対応 | ext-skills の対応クライアント一覧に記載なし（2026-12-12 時点）。未検証 |
-| 独自ツールによる代替 | §3 の方法で可能なはず。未検証 |
-| 起動時の初期化方法 | 要確認（未検証） |
-| ツール使用前フック | 要確認（未検証） |
-| 関連ファイルの取得・配置 | `skill_read_file` で取得し、ローカルに保存。未検証 |
+| How to connect over MCP | To be confirmed (not verified) |
+| Where local Skills go | Earlier documents say `.pi/skills/`. To be confirmed (not verified) |
+| Skills Extension support | Not in the ext-skills list of supporting clients (as of 2026-12-12). Not verified |
+| Fallback via the server's own tools | Should work as in §3. Not verified |
+| Initialization at startup | To be confirmed (not verified) |
+| Pre-tool-use hooks | To be confirmed (not verified) |
+| Fetching and placing related files | Fetch with `skill_read_file` and save locally. Not verified |
 
 ### Kiro
 
-| 項目 | 状況 |
+| Item | Status |
 |---|---|
-| MCP 接続方法 | 要確認（未検証） |
-| ローカル Skill の配置場所 | 既存文書では `.kiro/skills/` と記載。要確認（未検証） |
-| Skills Extension への対応 | ext-skills の対応クライアント一覧で対応の記載なし（2026-12-12 時点）。未検証 |
-| 独自ツールによる代替 | §3 の方法で可能なはず。未検証 |
-| 起動時の初期化方法 | 要確認（未検証） |
-| ツール使用前フック | 要確認（未検証） |
-| 関連ファイルの取得・配置 | `skill_read_file` で取得し、ローカルに保存。未検証 |
+| How to connect over MCP | To be confirmed (not verified) |
+| Where local Skills go | Earlier documents say `.kiro/skills/`. To be confirmed (not verified) |
+| Skills Extension support | The ext-skills list of supporting clients does not mention support (as of 2026-12-12). Not verified |
+| Fallback via the server's own tools | Should work as in §3. Not verified |
+| Initialization at startup | To be confirmed (not verified) |
+| Pre-tool-use hooks | To be confirmed (not verified) |
+| Fetching and placing related files | Fetch with `skill_read_file` and save locally. Not verified |
 
 ### Claude Code / Codex
 
-ext-skills の対応クライアント一覧では、Claude Code に Skills Extension 対応の記載はありません（2026-12-12 時点）。Skill の配置場所とフックの仕様は公式ドキュメントで確認してください。
+The ext-skills list of supporting clients does not mention Skills Extension support for Claude Code (as of 2026-12-12). Check the official documentation for where Skills go and how hooks work.
 
-- **Claude Code の MCP 接続は確認済み**（2026-12-13）。`claude mcp add -s user --transport http skill-wiki http://<host>:<port>/mcp --header "Authorization: Bearer <token>"` で登録し、ツールの呼び出し（一覧・登録・検索・公開）ができた。`-s user` を付けないと、そのディレクトリ専用（local scope）になる。
-- Bootstrap Skill の配置、起動時の初期化、ツール使用前フックは未検証。
-- Codex は未検証。
+- **The Claude Code MCP connection is confirmed** (2026-12-13). Registered with `claude mcp add -s user --transport http skill-wiki http://<host>:<port>/mcp --header "Authorization: Bearer <token>"`; tool calls (list, register, search, publish) worked. Without `-s user`, the server is registered for that directory only (local scope).
+- Bootstrap Skill placement, initialization at startup and pre-tool-use hooks are not verified.
+- Codex is not verified.
 
-## 6. 小規模なローカル LLM
+## 6. Small local LLMs
 
-- reader には読み取り系の40ツールだけが見えます。それでも多い場合は、`context_resolve` → `skill_get` → `skill_resolve_for_tool` → `prerequisite_ack` → `experience_register` だけを使うよう Bootstrap Skill で指示してください。
-- 結果には理由（`reasons`、`matched_terms`）と次の手順（`next`）が付いているので、判断しやすくなっています。
-- **小規模なローカル LLM での Skill 検索・ツール選択・Context Resolver の精度は未検証です**（[TEST_REPORT.md](TEST_REPORT.md)）。
+- A reader sees only the 40 read tools. If that is still too many, instruct the agent through a Bootstrap Skill to use only `context_resolve` → `skill_get` → `skill_resolve_for_tool` → `prerequisite_ack` → `experience_register`.
+- Results include reasons (`reasons`, `matched_terms`) and next steps (`next`) to make decisions easier.
+- **The accuracy of Skill search, tool selection and the Context Resolver with small local LLMs is not verified** ([TEST_REPORT.md](TEST_REPORT.md)).
 
-## 7. 検証の手順（未実施）
+## 7. Verification steps (not done)
 
-各エージェントで次を確認し、結果をこの文書と TEST_REPORT.md に記録してください。
+Check the following with each agent and record the results in this document and in TEST_REPORT.md.
 
-1. エージェント名とバージョン、参照した公式ドキュメントの URL
-2. `server_capabilities` が呼べること
-3. `context_resolve` → `skill_get` の流れが自然に使われること
-4. Skills Extension（対応していれば）で公開 Skill が見えること
-5. ツール使用前フック（あれば）で `skill_resolve_for_tool` を呼べること
-6. reader トークンで書き込み系ツールが見えないこと
+1. Agent name and version, and the URL of the official documentation consulted
+2. `server_capabilities` can be called
+3. The `context_resolve` → `skill_get` flow is used naturally
+4. Published Skills are visible through the Skills Extension (if supported)
+5. `skill_resolve_for_tool` can be called from a pre-tool-use hook (if any)
+6. A reader token does not see write tools

@@ -19,7 +19,7 @@ NOTICES_FILE="$DIST_DIR/THIRD_PARTY_NOTICES.txt"
   echo ""
   echo "This distribution includes the following Go modules:"
   echo "===================================================="
-  go list -m -f '{{.Path}} {{.Version}}' all | grep -v '^github.com/syun/skill-wiki-mcp '
+  go list -m -f '{{.Path}} {{.Version}}' all | grep -v '^github.com/babashunsuke/skill-wiki-mcp '
   echo ""
   echo "Note: Full license texts for each module are available in the respective upstream repositories."
   echo "In particular, github.com/hashicorp/golang-lru/v2 is licensed under MPL-2.0."
@@ -34,7 +34,7 @@ package_target() {
 
   echo "Building $goos/$goarch..."
   mkdir -p "$stage/deploy/mcp-clients" "$stage/docs" "$stage/bootstrap-skills"
-  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w -X github.com/syun/skill-wiki-mcp/internal/version.version=$VERSION" -o "$stage/skill-wiki-mcp${ext}" ./cmd/skill-wiki-mcp
+  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w -X github.com/babashunsuke/skill-wiki-mcp/internal/version.version=$VERSION" -o "$stage/skill-wiki-mcp${ext}" ./cmd/skill-wiki-mcp
 
   cp README.md LICENSE "$NOTICES_FILE" "$stage/"
   cp deploy/config.example.yaml "$stage/deploy/"

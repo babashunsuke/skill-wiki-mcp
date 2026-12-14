@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
-	"github.com/syun/skill-wiki-mcp/internal/rdf"
-	"github.com/syun/skill-wiki-mcp/internal/store"
-	"github.com/syun/skill-wiki-mcp/migrations"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/rdf"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/migrations"
 )
 
 func openGraphStore(t *testing.T) (*store.Store, context.Context) {

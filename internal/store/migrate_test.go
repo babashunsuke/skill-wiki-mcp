@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/syun/skill-wiki-mcp/internal/store"
-	"github.com/syun/skill-wiki-mcp/migrations"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/store"
+	"github.com/babashunsuke/skill-wiki-mcp/migrations"
 )
 
 // TestMigrationUpgradesExistingDatabase checks that a v0.5 database (migrations

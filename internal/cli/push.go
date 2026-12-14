@@ -17,8 +17,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 
-	"github.com/syun/skill-wiki-mcp/internal/mcpserver"
-	"github.com/syun/skill-wiki-mcp/internal/version"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/mcpserver"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/version"
 )
 
 var defaultSkillRoots = []string{

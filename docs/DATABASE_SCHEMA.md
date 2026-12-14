@@ -1,115 +1,115 @@
 # DATABASE_SCHEMA
 
-SQLite（modernc、CGO なし、WAL）を使います。マイグレーションは `migrations/` にあり、`schema_migrations` で適用済みかを管理します。**003 は追加のみ**です。既存の行は `default` Workspace に移り、既存の `category` は同名のドメインになります。
+The server uses SQLite (modernc, no CGO, WAL). Migrations live in `migrations/`, and `schema_migrations` tracks which have been applied. **003 only adds.** Existing rows move to the `default` workspace, and each existing `category` becomes a domain of the same name.
 
-ファイル内容の正本は Git、管理メタデータの正本は SQLite です（[ARCHITECTURE.md](ARCHITECTURE.md) §2）。
+Git is the source of truth for file contents; SQLite is the source of truth for management metadata ([ARCHITECTURE.md](ARCHITECTURE.md) §2).
 
-## 001_init / 002_embeddings（既存）
+## 001_init / 002_embeddings (existing)
 
-| テーブル | 内容 |
+| Table | Contents |
 |---|---|
-| `skills` | Skill 本体。`UNIQUE(project, slug)` |
-| `skill_versions` | 不変バージョン（SHA-256、保存パス、SKILL.md 本文、タグなど） |
-| `skill_files` | バージョンごとのファイル（相対パス、SHA-256、サイズ、MIME） |
-| `skills_fts` | Skill の全文検索（trigram） |
-| `wiki_articles` | Wiki 記事（slug は Workspace ごとに一意。006 で変更） |
-| `wiki_sources` / `wiki_links` / `wiki_conflicts` | 出典、記事間リンク、矛盾 |
-| `wiki_fts` | Wiki の全文検索 |
-| `ingest_sessions` | Wiki 化セッション |
-| `audit_logs` | 監査ログ |
-| `embeddings` | 意味検索のベクトル（任意） |
+| `skills` | The Skill itself. `UNIQUE(project, slug)` |
+| `skill_versions` | Immutable versions (SHA-256, storage path, SKILL.md text, tags, etc.) |
+| `skill_files` | Files per version (relative path, SHA-256, size, MIME) |
+| `skills_fts` | Full-text search over Skills (trigram) |
+| `wiki_articles` | Wiki articles (slug unique per workspace; changed in 006) |
+| `wiki_sources` / `wiki_links` / `wiki_conflicts` | Sources, links between articles, conflicts |
+| `wiki_fts` | Full-text search over the wiki |
+| `ingest_sessions` | Wiki ingestion sessions |
+| `audit_logs` | Audit log |
+| `embeddings` | Vectors for semantic search (optional) |
 
-## 003_knowledge（追加分）
+## 003_knowledge (additions)
 
-### Workspace とプロジェクト
+### Workspaces and projects
 
-| テーブル / 列 | 内容 |
+| Table / column | Contents |
 |---|---|
-| `workspaces(name PK, description, require_trusted_agent, …)` | 情報分離の単位。`default` は初期データ |
-| `projects(name PK, workspace FK, …)` | プロジェクトは1つの Workspace に属する |
-| `skills.workspace` / `wiki_articles.workspace` / `ingest_sessions.workspace` | 非正規化列（Skill のプロジェクトは不変なので整合が崩れない） |
-| `ingest_sessions.token_id` | セッションを開始したトークン |
+| `workspaces(name PK, description, require_trusted_agent, …)` | The unit of isolation. `default` is seeded |
+| `projects(name PK, workspace FK, …)` | Each project belongs to one workspace |
+| `skills.workspace` / `wiki_articles.workspace` / `ingest_sessions.workspace` | Denormalized columns (a Skill's project never changes, so they cannot drift) |
+| `ingest_sessions.token_id` | The token that started the session |
 
-### Knowledge Domain（分類専用。権限とは無関係）
+### Knowledge domains (classification only; unrelated to permissions)
 
-| テーブル | 内容 |
+| Table | Contents |
 |---|---|
-| `domains(id PK, name, parent_id, description)` | 階層。親を削除すると子は親の親へ移る |
-| `domain_aliases(alias PK, domain_id)` | 別名（日本語名など）。統合元の ID もここに残る |
-| `domain_relations(from_domain, to_domain, relation)` | 関連ドメイン |
-| `skill_domains(skill_id, domain_id)` / `wiki_domains(wiki_id, domain_id)` | 多対多。ファイルは重複保存しない |
+| `domains(id PK, name, parent_id, description)` | Hierarchy. Deleting a parent moves its children to the grandparent |
+| `domain_aliases(alias PK, domain_id)` | Aliases (e.g. Japanese names). IDs of merged domains also stay here |
+| `domain_relations(from_domain, to_domain, relation)` | Related domains |
+| `skill_domains(skill_id, domain_id)` / `wiki_domains(wiki_id, domain_id)` | Many-to-many. Files are not stored twice |
 
-### Skill のメタデータ（`skills` に追加）
+### Skill metadata (added to `skills`)
 
-| 列 | 内容 |
+| Column | Contents |
 |---|---|
 | `skill_type` | knowledge / procedure / best-practice / troubleshooting / workflow / policy / prerequisite / tool-usage / lesson-learned |
-| `priority`, `required` | 方針の優先度、必須かどうか |
-| `applies_to_json` | `{projects, domains, keywords, agents}`。空なら Workspace 全体に適用 |
-| `required_env_json` | 必要な実行環境ラベル |
-| `effective_at`, `expires_at` | 有効期間 |
+| `priority`, `required` | Policy priority, whether required |
+| `applies_to_json` | `{projects, domains, keywords, agents}`. Empty means the whole workspace |
+| `required_env_json` | Required environment labels |
+| `effective_at`, `expires_at` | Validity period |
 | `approval_status`, `approved_by`, `approved_at` | none / pending / approved / rejected |
-| `published_version` | Skills Extension で配信するバージョン。更新しても再公開するまで変わらない |
+| `published_version` | The version delivered through the Skills Extension. It does not change on update until published again |
 
-### 関連・ツール関連付け・コンテキスト
+### Relations, tool bindings, contexts
 
-| テーブル | 内容 |
+| Table | Contents |
 |---|---|
-| `skill_relations(skill_id, target_skill_id, relation)` | depends_on / related / conflicts_with / supersedes。depends_on の循環は登録時に拒否 |
-| `tool_bindings(id, skill_id, server, tool, operation)` | MCP サーバー / ツール（`*`、`prefix*`）/ 操作（read / write / delete / *）。本サービス独自のメタデータで、MCP 仕様の一部ではない |
-| `contexts(id, token_id, agent, workspace, project, task, domains_json, expires_at)` | 作業コンテキスト。サーバー全体の状態にはしない |
-| `prerequisite_acks(context_id, skill_id, skill_version, status, evidence, token_id)` | `retrieved`（読んだ）と `completed`（実施した）を区別。同じバージョンで completed から retrieved に戻ることはない |
+| `skill_relations(skill_id, target_skill_id, relation)` | depends_on / related / conflicts_with / supersedes. depends_on cycles are rejected at registration |
+| `tool_bindings(id, skill_id, server, tool, operation)` | MCP server / tool (`*`, `prefix*`) / operation (read / write / delete / *). This service's own metadata, not part of the MCP spec |
+| `contexts(id, token_id, agent, workspace, project, task, domains_json, expires_at)` | Task contexts. Not server-wide state |
+| `prerequisite_acks(context_id, skill_id, skill_version, status, evidence, token_id)` | Distinguishes `retrieved` (read) from `completed` (done). For the same version, completed never goes back to retrieved |
 
-### Wiki 履歴と経験
+### Wiki history and experiences
 
-| テーブル | 内容 |
+| Table | Contents |
 |---|---|
-| `wiki_revisions(wiki_id, revision, title, summary, status, content_sha256, source_refs_json, author, note)` | 記事のリビジョン。作成・更新・統合のたびに追加 |
+| `wiki_revisions(wiki_id, revision, title, summary, status, content_sha256, source_refs_json, author, note)` | Article revisions. Added on every create, update and merge |
 | `experiences(…, status)` | unverified / verified / rejected / incorporated |
-| `experiences_fts` | 経験の全文検索（trigram） |
+| `experiences_fts` | Full-text search over experiences (trigram) |
 
-## 004_ontology（追加分）
+## 004_ontology (additions)
 
-設計は [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) と [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md)。
+For the design, see [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) and [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md).
 
-| テーブル / 列 | 内容 |
+| Table / column | Contents |
 |---|---|
-| `domains.label_en`, `domains.label_ja` | SKOS `prefLabel`（空なら `name` を使う）。ドメイン ID は変えない |
-| `onto_classes(id, iri, label_en, label_ja, comment, status, replaced_by, external)` | クラス（全 Workspace 共通）。`external = 1` は標準語彙（変更不可） |
-| `onto_subclass(class_id, parent_id)` | `rdfs:subClassOf`（多重継承可、循環は拒否） |
-| `onto_properties(id, iri, …, kind, domain_id, range_id, symmetric, transitive, irreflexive, acyclic, inverse_of, status, replaced_by, external)` | プロパティ |
-| `onto_versions(version, published_by, note, snapshot_json)` | 公開したスキーマのスナップショット（ロールバック用） |
-| `onto_proposals(id, kind, payload_json, rationale, workspace, status, proposed_by, proposer_token, reviewed_by, review_note, applied_version)` | 変更提案。`workspace` が空ならスキーマ変更 |
-| `graph_entities(id, workspace, project, key, class_id, label, label_ja, description, status, merged_into, origin, ref_kind, ref_id, same_as, …)` | 個体。`id = <workspace>:<key>`、`UNIQUE(workspace, key)` |
-| `graph_entity_aliases(entity_id, alias, alias_norm)` | 同義語（正規化済みの値で照合） |
-| `graph_facts(id, workspace, subject_id, predicate_id, object_id / object_literal, status, verification, inferred, rule, justification_json, source_*, evidence, conditions_json, software_versions_json, hardware_json, valid_from, valid_to, created_by, reviewed_by, …)` | 事実と来歴。システム由来は `sys-…`、推論は `inf-…` |
+| `domains.label_en`, `domains.label_ja` | SKOS `prefLabel` (falls back to `name` when empty). Domain IDs do not change |
+| `onto_classes(id, iri, label_en, label_ja, comment, status, replaced_by, external)` | Classes (shared by all workspaces). `external = 1` marks standard vocabulary (cannot be changed) |
+| `onto_subclass(class_id, parent_id)` | `rdfs:subClassOf` (multiple inheritance allowed, cycles rejected) |
+| `onto_properties(id, iri, …, kind, domain_id, range_id, symmetric, transitive, irreflexive, acyclic, inverse_of, status, replaced_by, external)` | Properties |
+| `onto_versions(version, published_by, note, snapshot_json)` | Snapshots of published schemas (for rollback) |
+| `onto_proposals(id, kind, payload_json, rationale, workspace, status, proposed_by, proposer_token, reviewed_by, review_note, applied_version)` | Change proposals. An empty `workspace` means a schema change |
+| `graph_entities(id, workspace, project, key, class_id, label, label_ja, description, status, merged_into, origin, ref_kind, ref_id, same_as, …)` | Individuals. `id = <workspace>:<key>`, `UNIQUE(workspace, key)` |
+| `graph_entity_aliases(entity_id, alias, alias_norm)` | Synonyms (matched on the normalized value) |
+| `graph_facts(id, workspace, subject_id, predicate_id, object_id / object_literal, status, verification, inferred, rule, justification_json, source_*, evidence, conditions_json, software_versions_json, hardware_json, valid_from, valid_to, created_by, reviewed_by, …)` | Facts and provenance. System facts are `sys-…`, inferred ones `inf-…` |
 
-初期データとして、クラス 22 件（PROV-O の4クラスを含む）とプロパティ 18 件を投入します。
+Seed data: 22 classes (including 4 PROV-O classes) and 18 properties.
 
-## 005_graph_sync（追加分）
+## 005_graph_sync (additions)
 
-| テーブル / トリガー | 内容 |
+| Table / trigger | Contents |
 |---|---|
-| `graph_sync_dirty(workspace, gen)` | システムグラフの作り直しが必要な Workspace。`gen` は変更の回数 |
-| `trg_graph_dirty_<table>_<insert/update/delete>` | projects、skills、skill_relations、tool_bindings、wiki_articles、wiki_sources、wiki_links、experiences の変更で、その Workspace に印を付ける（24 個） |
+| `graph_sync_dirty(workspace, gen)` | Workspaces whose system graph must be rebuilt. `gen` counts changes |
+| `trg_graph_dirty_<table>_<insert/update/delete>` | Changes to projects, skills, skill_relations, tool_bindings, wiki_articles, wiki_sources, wiki_links and experiences mark the workspace (24 triggers) |
 
-グラフを読む前に、印のある Workspace だけを作り直します。同期の開始時に読んだ `gen` と一致する場合だけ印を消すので、同期中の変更は取りこぼしません。
+Before the graph is read, only marked workspaces are rebuilt. The mark is cleared only when `gen` still matches the value read at the start of the sync, so changes made during a sync are not lost.
 
-## 移行と互換
+## Migration and compatibility
 
-- 起動時に未適用のマイグレーションを順番に適用します。それぞれ1トランザクションです。
-- テスト `internal/store/migrate_test.go` で、v0.5 の DB（001 と 002 のみ）に 003 以降を適用してデータが残ること、2回適用しても変化しないことを確認しています。004 は追加のみ（新しいテーブルと `domains` への列追加）です。
-- 戻す場合は、移行前の DB とリポジトリのバックアップから復元してください（[backup-restore.md](backup-restore.md)）。003 を取り消すダウンマイグレーションはありません。
+- At startup, pending migrations are applied in order, each in its own transaction.
+- The test `internal/store/migrate_test.go` applies 003 and later to a v0.5 database (001 and 002 only) and checks that data is kept and that applying twice changes nothing. 004 only adds (new tables and columns on `domains`).
+- To roll back, restore the database and the repository from backups taken before the migration ([backup-restore.md](backup-restore.md)). There is no down migration for 003.
 
-## 006_wiki_slug_workspace（変更分）
+## 006_wiki_slug_workspace (change)
 
-`wiki_articles` を作り直し、slug の一意性を **全体 → Workspace ごと**（`UNIQUE(workspace, slug)`）に変えました。`storage_path` にも一意制約を付け、2つの記事が Git の同じファイルを使わないようにしています。
+`wiki_articles` is rebuilt, and slug uniqueness changes from **global → per workspace** (`UNIQUE(workspace, slug)`). `storage_path` also gets a unique constraint, so two articles never share one file in Git.
 
-- SQLite は列の `UNIQUE` を外せないため、テーブルを作り直します。古いテーブルを消すと出典・リンク・リビジョン・ドメイン・矛盾の行が連鎖削除されるので、この移行だけ外部キーを無効にして実行します（ファイル先頭の `-- migrate: foreign_keys=off`）。コミット前に `PRAGMA foreign_key_check` で整合性を確かめ、問題があれば何も変えずに失敗します。終わったら外部キーを有効に戻します。
-- 本文を参照するトリガー（005 の wiki_articles / wiki_sources / wiki_links）は作り直します。
-- 既存の記事のパスはそのままです。新しい記事は、`default` Workspace では従来どおり `wiki/{category}/{slug}.md`、それ以外では `workspaces/{workspace}/wiki/{category}/{slug}.md` に置きます。
-- テスト `TestWikiSlugPerWorkspaceMigration` で、子テーブルの行が残ること、外部キーが有効に戻ること、トリガーが動くことを確かめています。
+- SQLite cannot drop a column's `UNIQUE`, so the table is rebuilt. Dropping the old table would cascade-delete rows of sources, links, revisions, domains and conflicts, so this migration alone runs with foreign keys disabled (`-- migrate: foreign_keys=off` at the top of the file). Before committing, `PRAGMA foreign_key_check` verifies integrity; on any problem the migration fails without changing anything. Foreign keys are enabled again afterwards.
+- Triggers that reference the table (005's wiki_articles / wiki_sources / wiki_links) are recreated.
+- Paths of existing articles do not change. New articles go to `wiki/{category}/{slug}.md` in the `default` workspace as before, and to `workspaces/{workspace}/wiki/{category}/{slug}.md` elsewhere.
+- The test `TestWikiSlugPerWorkspaceMigration` checks that child-table rows are kept, that foreign keys are enabled again, and that the triggers work.
 
-## 既知の制限
+## Known limitations
 
-- ~~Wiki 記事の slug が全 Workspace で一意~~ → 006 で解消。
+- ~~Wiki article slugs are unique across all workspaces~~ → resolved in 006.

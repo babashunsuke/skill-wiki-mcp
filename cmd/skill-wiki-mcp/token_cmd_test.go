@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/syun/skill-wiki-mcp/internal/config"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/config"
 )
 
 // TestTokenCommandPrintsWorkingEntry checks that the printed entry, pasted

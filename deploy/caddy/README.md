@@ -1,35 +1,37 @@
-# Caddy + `skill-wiki-mcp` デプロイセット
+# Caddy + `skill-wiki-mcp` deployment kit
 
-社内サーバーや Tailscale / Headscale 環境に、`skill-wiki-mcp` とリバースプロキシ **Caddy**（HTTPS・SSE ストリーム対応 `flush_interval -1` 設定済み）をまとめてデプロイするためのセットです。
+A kit for deploying `skill-wiki-mcp` together with the reverse proxy **Caddy** (HTTPS, with `flush_interval -1` set for SSE streams) on an internal server or in a Tailscale / Headscale environment.
 
 ---
 
-## パターン A: Docker Compose で 1発起動（最速・おすすめ）
+## Option A: one command with Docker Compose (fastest, recommended)
 
-### 1. 設定ファイルを用意
+### 1. Prepare the configuration file
 ```bash
 cd deploy/caddy
 cp ../config.example.yaml config.yaml
-# /var/lib/skill-wiki-mcp を /data に変更し、auth.tokens の token_hash を設定してください
+# Change /var/lib/skill-wiki-mcp to /data and set token_hash under auth.tokens
 sed -i 's|/var/lib/skill-wiki-mcp|/data|g' config.yaml
 ```
 
-トークンハッシュの生成例：
+To create a token and its hash:
 ```bash
+go run ./cmd/skill-wiki-mcp token -id admin-1 -role admin -workspaces '*' -trusted
+# or, for a token you already have:
 printf '%s' 'YOUR_SECRET_TOKEN' | sha256sum
 ```
 
-### 2. 起動
-* **HTTP（`:80` / Tailscale 内など）で起動する場合**:
+### 2. Start
+* **Over HTTP (`:80`, e.g. inside Tailscale)**:
   ```bash
   docker compose up -d --build
   ```
-* **独自ドメイン（自動 HTTPS / Let's Encrypt）で起動する場合**:
+* **With your own domain (automatic HTTPS / Let's Encrypt)**:
   ```bash
   SKILL_WIKI_DOMAIN=skill-wiki.example.com docker compose up -d --build
   ```
 
-### 3. 疎通確認
+### 3. Check
 ```bash
 curl http://localhost/healthz
 # => {"status":"ok"}
@@ -37,29 +39,29 @@ curl http://localhost/healthz
 
 ---
 
-## パターン B: Ubuntu サーバーに直接インストール（systemd + Caddy）
+## Option B: install directly on an Ubuntu server (systemd + Caddy)
 
-Docker を使わず Ubuntu 上へ直接配置する場合：
+To install directly on Ubuntu without Docker:
 
 ```bash
-# HTTP (:80) で動かす場合
+# Run over HTTP (:80)
 sudo bash deploy/caddy/setup-ubuntu-caddy.sh
 
-# 独自ドメイン（自動 HTTPS）で動かす場合
+# Run with your own domain (automatic HTTPS)
 sudo bash deploy/caddy/setup-ubuntu-caddy.sh skill-wiki.example.com
 ```
 
-実行後、`/etc/skill-wiki-mcp/config.yaml` にトークンハッシュを設定して再起動します：
+Afterwards, set the token hash in `/etc/skill-wiki-mcp/config.yaml` and restart:
 ```bash
-sudo nano /etc/skill-wiki-mcp/config.yaml
+sudoedit /etc/skill-wiki-mcp/config.yaml
 sudo systemctl restart skill-wiki-mcp
 ```
 
 ---
 
-## 社内自己署名 HTTPS (`tls internal`) を使いたい場合
+## Internal self-signed HTTPS (`tls internal`)
 
-社内 DNS 名（例: `skill-wiki.internal`）で HTTPS 化したい場合は、[Caddyfile](Caddyfile) に `tls internal` を 1 行追加してください：
+To serve HTTPS on an internal DNS name (e.g. `skill-wiki.internal`), add one `tls internal` line to the [Caddyfile](Caddyfile):
 
 ```caddyfile
 skill-wiki.internal {

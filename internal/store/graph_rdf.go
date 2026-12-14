@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/ontology"
-	"github.com/syun/skill-wiki-mcp/internal/rdf"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/ontology"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/rdf"
 )
 
 // IRIs used in exports.

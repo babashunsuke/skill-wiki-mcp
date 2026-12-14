@@ -1,79 +1,79 @@
-# セットアップ手順（Ubuntu / .deb）
+# Setup (Ubuntu / .deb)
 
-`systemctl status skill-wiki-mcp` の `Docs:` 行はこのファイルを指します。設定の不備で起動に失敗したときは、`systemctl status` と `journalctl -u skill-wiki-mcp` に、次に何をすればよいかを `setup:` で始まる行で出します（行が切れるときは `systemctl status skill-wiki-mcp -l --no-pager`）。
+The `Docs:` line of `systemctl status skill-wiki-mcp` points to this file. When the server fails to start because of a configuration mistake, `systemctl status` and `journalctl -u skill-wiki-mcp` show what to do next in lines starting with `setup:` (if lines are cut off, use `systemctl status skill-wiki-mcp -l --no-pager`).
 
-## 1. インストールする
+## 1. Install
 
 ```bash
 sudo apt install ./skill-wiki-mcp_<version>_amd64.deb
 ```
 
-新規インストールでは、管理者（admin）のトークンが自動で作られます。設定ファイルにはそのハッシュが書き込まれ、トークン自体は root だけが読めるファイルに入ります。
+A fresh install creates an administrator (admin) token. Its hash is written into the configuration file, and the token itself is stored in a file only root can read.
 
 ```bash
-sudo cat /etc/skill-wiki-mcp/admin-token     # MCP クライアントに設定する値
+sudo cat /etc/skill-wiki-mcp/admin-token     # the value to give your MCP client
 ```
 
-トークンを手で作る必要はありません。
+You do not need to create a token by hand.
 
-## 2. ポートを確かめる（必要なときだけ）
+## 2. Check the port (only if needed)
 
-既定のポートは `127.0.0.1:8080` です。ほかのプログラムが使っているときは変えてください。
+The default address is `127.0.0.1:8080`. Change it if another program already uses that port.
 
 ```bash
-sudo ss -ltnp 'sport = :8080'                # 何か表示されたら使用中
-sudoedit /etc/skill-wiki-mcp/config.yaml     # server.listen_addr を "127.0.0.1:8090" などに
+sudo ss -ltnp 'sport = :8080'                # any output means the port is in use
+sudoedit /etc/skill-wiki-mcp/config.yaml     # set server.listen_addr to e.g. "127.0.0.1:8090"
 ```
 
-Tailscale / Headscale から使うときは、`listen_addr` をその IP にします。インターネットに直接公開しないでください。
+To use the server over Tailscale / Headscale, set `listen_addr` to that IP. Do not expose the server directly to the internet.
 
-## 3. 起動する
+## 3. Start
 
 ```bash
 sudo systemctl enable --now skill-wiki-mcp
 systemctl status skill-wiki-mcp
-curl -s http://127.0.0.1:8080/healthz    # ポートを変えたときはその番号
+curl -s http://127.0.0.1:8080/healthz    # use your port if you changed it
 ```
 
-動いているバージョンは `skill-wiki-mcp -version` か、起動ログの `"version"` で分かります。
+The running version is shown by `skill-wiki-mcp -version` and by the `"version"` field of the startup log.
 
-設定の不備で失敗したサービスは再起動を繰り返しません。直したら `sudo systemctl restart skill-wiki-mcp` を実行してください。
+A service that failed because of a configuration mistake is not restarted in a loop. After fixing the problem, run `sudo systemctl restart skill-wiki-mcp`.
 
-## 4. MCP クライアントに追加する
+## 4. Add the server to an MCP client
 
-Claude Code の例:
+Claude Code example:
 
 ```bash
 claude mcp add -s user --transport http skill-wiki http://127.0.0.1:8080/mcp \
   --header "Authorization: Bearer $(sudo cat /etc/skill-wiki-mcp/admin-token)"
 ```
 
-`-s user` を付けると、どのディレクトリで Claude Code を開いても使えます（付けないと、そのディレクトリ専用の local scope になります）。そのほかのクライアントは `/usr/share/skill-wiki-mcp/mcp-clients/README.md` を参照してください。エージェントに Skill を入れるには `skill-wiki-mcp bootstrap-skills -dir <skills ディレクトリ>` を使います。接続を確かめるには、エージェントから `server_capabilities` を呼びます。Web UI は `http://127.0.0.1:8080/ui` で、`/ui/login` からトークンでログインします。
+With `-s user` the server is available whichever directory you open Claude Code in (without it, the server is registered in local scope, for that directory only). For other clients, see `/usr/share/skill-wiki-mcp/mcp-clients/README.md`. To install the Skills into an agent, use `skill-wiki-mcp bootstrap-skills -dir <skills directory>`. To check the connection, have the agent call `server_capabilities`. The Web UI is at `http://127.0.0.1:8080/ui`; log in with a token at `/ui/login`.
 
-## トークンを増やす
+## Adding tokens
 
-エージェントごとに権限を分けたいときは、トークンを追加します。
+To give each agent its own permissions, add tokens.
 
 ```bash
 skill-wiki-mcp token -id hermes -role editor -workspaces default,personal
 ```
 
-トークンと、設定ファイルの `auth.tokens` に貼り付ける行がまとめて表示されます。貼り付けたら `sudo systemctl restart skill-wiki-mcp` を実行し、表示されたトークンをクライアントに設定します。トークンは一度しか表示されません。
+This prints the token and the entry to paste under `auth.tokens` in the configuration file. After pasting it, run `sudo systemctl restart skill-wiki-mcp` and give the printed token to the client. The token is shown only once.
 
-- ロール: `reader` < `contributor` < `editor` < `reviewer` < `publisher` < `admin`
-- `-workspaces '*'` ですべての Workspace、`-projects alpha,beta` でプロジェクトを絞ります。
+- Roles: `reader` < `contributor` < `editor` < `reviewer` < `publisher` < `admin`
+- `-workspaces '*'` grants every workspace; `-projects alpha,beta` limits the token to those projects.
 
-## トークンとハッシュ
+## Tokens and hashes
 
-| | 置く場所 |
+| | Where it goes |
 |---|---|
-| トークン | クライアント側（`Authorization: Bearer <トークン>`、Web UI のログイン） |
-| ハッシュ（トークンの SHA-256） | サーバーの設定ファイルの `token_hash` |
+| Token | The client (`Authorization: Bearer <token>`, Web UI login) |
+| Hash (SHA-256 of the token) | `token_hash` in the server's configuration file |
 
-ハッシュからトークンは戻せません。トークンを失くしたら作り直してください（`skill-wiki-mcp token` で作り、`token_hash` を書き換えて再起動）。トークンとハッシュが合っているかは `printf '%s' '<トークン>' | sha256sum` で確かめられます。
+A token cannot be recovered from its hash. If you lose a token, create a new one (`skill-wiki-mcp token`, replace `token_hash`, restart). To check that a token matches a hash, run `printf '%s' '<token>' | sha256sum`.
 
-## アップグレード
+## Upgrading
 
-`sudo apt install ./skill-wiki-mcp_<version>_amd64.deb` で上書きします。動いていたサービスは再起動され、起動時にデータベースが移行されます。前もって `/var/lib/skill-wiki-mcp` をバックアップしてください（[backup-restore.md](backup-restore.md)）。
+Install the new package over the old one with `sudo apt install ./skill-wiki-mcp_<version>_amd64.deb`. A running service is restarted, and the database is migrated at startup. Back up `/var/lib/skill-wiki-mcp` first ([backup-restore.md](backup-restore.md)).
 
-編集した設定ファイルはそのまま残ります。パッケージ側の設定ファイルが変わったときは、`apt` がどちらを使うか尋ねます。既定（N）で今の設定を残してください。
+An edited configuration file is kept. When the packaged configuration file has changed, `apt` asks which one to use. Keep the default (N) to keep your current configuration.

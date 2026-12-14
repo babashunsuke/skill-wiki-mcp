@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/syun/skill-wiki-mcp/internal/search"
+	"github.com/babashunsuke/skill-wiki-mcp/internal/search"
 )
 
 // UpsertEmbedding stores or updates a float32 embedding vector for a skill or wiki article.
