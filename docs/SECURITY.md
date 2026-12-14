@@ -1,63 +1,63 @@
 # SECURITY
 
-## 1. 認証
+## 1. Authentication
 
-- `Authorization: Bearer <token>`。設定ファイルには SHA-256 ハッシュ（`token_hash`）だけを書きます。平文の `token` 指定は非推奨です。
-- プレースホルダのハッシュのままでは起動しません。
-- Web UI はトークンでログインし、署名付きセッション Cookie と CSRF トークンを使います（`auth.session_secret`）。
+- `Authorization: Bearer <token>`. The configuration file holds only the SHA-256 hash (`token_hash`). Specifying a plaintext `token` is deprecated.
+- The server does not start while a hash is still the placeholder.
+- The Web UI logs in with a token and uses a signed session cookie and a CSRF token (`auth.session_secret`).
 
-## 2. 認可（RBAC）
+## 2. Authorization (RBAC)
 
-| ロール | できること |
+| Role | What it can do |
 |---|---|
-| `reader`（= `readonly`） | 見える範囲の検索・取得、コンテキスト解決、事前準備の記録 |
-| `contributor` | Skill と経験の登録、Skill の新バージョン |
-| `editor` | Wiki の作成・更新、Wiki 化、ドメイン管理、Skill の分類 |
-| `reviewer` | 方針・事前準備の承認、経験のレビュー、承認済み方針の変更 |
-| `publisher` | Skill の公開・ロールバック |
-| `admin` | Workspace の作成・変更、ほかのトークンの ingest セッションの操作 |
+| `reader` (= `readonly`) | Search and read what it can see, resolve context, record prerequisites |
+| `contributor` | Register Skills and experiences, add new Skill versions |
+| `editor` | Create and update wiki articles, run wiki ingestion, manage domains, classify Skills |
+| `reviewer` | Approve policies and prerequisites, review experiences, change approved policies |
+| `publisher` | Publish and roll back Skills |
+| `admin` | Create and change workspaces, operate other tokens' ingest sessions |
 
-- 権限は「Workspace × プロジェクト × ロール」で決まります。トークンの `role` / `workspaces` / `projects` に加え、Workspace ごとに別のロールを与える `grants` を使えます。
-- `tools/list` にはトークンの最大ロールで使えるツールだけを出します。各ツールでも、対象の Workspace / Project に対して必要なロールを持つかを毎回検査します。
-- 方針・事前準備は、登録者と別の reviewer が承認するまで効力を持ちません（admin を除き、自分が登録したバージョンは承認できません）。承認後に reviewer 以外が適用条件を変えることはできません。新バージョンを登録すると承認待ちに戻ります。
+- Permissions are determined by workspace × project × role. In addition to a token's `role` / `workspaces` / `projects`, `grants` can give a different role per workspace.
+- `tools/list` shows only the tools available at the token's highest role. Each tool also checks, on every call, that the caller has the required role in the target workspace / project.
+- Policies and prerequisites have no effect until a reviewer other than the author approves them (except admin, nobody can approve a version they registered). After approval, nobody but a reviewer can change their conditions. Registering a new version puts it back into pending approval.
 
-## 3. 情報分離
+## 3. Isolation
 
-- 別 Workspace の Skill、Wiki、経験、件数、関連、候補は返しません。権限のない対象には「not found」と同じ応答を返します（存在の有無を漏らさない）。
-- `require_trusted_agent: true` の Workspace は、`trusted_environment: true` のトークンにしか見えません。業務情報を、承認されていない LLM / エージェント環境に渡さないための設定です。`trusted_environment` は、その環境で動くエージェント専用のトークンにだけ付けてください。
-- Wiki 記事は同じ Workspace の Skill しか出典にできません。ingest セッションも1つの Workspace に固定されます。
-- `index.md` / `changelog.md` は呼び出し元の権限で作り直して返します。Git リポジトリ上のファイル（全 Workspace 分を含む）は、リポジトリへのアクセス権を持つ管理者だけが扱ってください。
-- Web UI の Workspace 選択は URL のクエリだけで扱います。エージェントのコンテキストには影響しません。
+- Skills, wiki articles, experiences, counts, relations and candidates from another workspace are never returned. For an object the caller has no permission for, the response is the same as "not found" (existence is not leaked).
+- A workspace with `require_trusted_agent: true` is visible only to tokens with `trusted_environment: true`. This keeps business information away from LLM / agent environments that are not approved. Set `trusted_environment` only on tokens dedicated to agents running in such an environment.
+- A wiki article can cite only Skills in the same workspace. An ingest session is also fixed to one workspace.
+- `index.md` / `changelog.md` are rebuilt with the caller's permissions before being returned. Files in the Git repository (which include every workspace) should be handled only by administrators with access to the repository.
+- The Web UI's workspace selection lives only in the URL query. It does not affect the agent's context.
 
-### Knowledge Graph とオントロジー
+### Knowledge Graph and ontology
 
-- グラフの読み取り（検索、近傍、経路、クエリ、説明、出力、件数、影響分析、Web UI）は、呼び出し元の ACL で絞った `GraphView` の上で計算します。事実は主語と目的語の両方が見えるときだけ返します。
-- **推論結果は、根拠の事実がすべて見えるときだけ返します。** 見えないエンティティを経由した推論で、その存在が分かることはありません。
-- 事実は Workspace をまたげません。個体の提案（統合・同義語）は Workspace に属し、他の Workspace からは一覧にも出ません。
-- オントロジー（クラスとプロパティ）は全 Workspace 共通の語彙で、データを含みません。変更のレビュー・公開には `*` Workspace の reviewer / publisher 権限が必要です。
-- **グラフの関係（`governedBy`、`requiresBefore` など）と推論は、認可の根拠になりません。** 守るべき方針と事前準備は明示的な規則（承認状態、適用条件、有効期間、優先度）で評価します。グラフから方針・事前準備を追加することはありません。
-- 開世界仮定と許可を分けています。グラフに無いことは偽ではありませんが、明示的に許可されていないことは許可しません。
-- 検証（SHACL 風）はデータ品質の確認であり、アクセス制御ではありません。
-- 提案者は自分の提案・事実を承認できません（admin を除く）。
-- レビューには、変更が及ぶすべてのプロジェクト（事実の主語と目的語、却下するエンティティの提案中の事実の相手側、統合・同義語の対象）で reviewer 権限が必要です。Workspace の一部のプロジェクトだけの reviewer は、他のプロジェクトにかかわる変更を承認・却下できません。拒否の理由にプロジェクト名は出しません。
+- Graph reads (search, neighbors, paths, queries, explanations, export, counts, impact analysis, Web UI) are computed on a `GraphView` filtered by the caller's ACL. A fact is returned only when both its subject and object are visible.
+- **An inferred result is returned only when all the facts it rests on are visible.** Inference through a hidden entity never reveals that entity's existence.
+- Facts cannot cross workspaces. Individual proposals (merges, synonyms) belong to a workspace and are not even listed from other workspaces.
+- The ontology (classes and properties) is a vocabulary shared by all workspaces and contains no data. Reviewing and publishing changes to it requires reviewer / publisher permission on the `*` workspace.
+- **Graph relations (`governedBy`, `requiresBefore`, etc.) and inference are never grounds for authorization.** Policies and prerequisites to follow are evaluated by explicit rules (approval state, conditions, validity period, priority). The graph never adds policies or prerequisites.
+- The open-world assumption is kept separate from permission. Something missing from the graph is not false, but anything not explicitly permitted is not permitted.
+- Validation (SHACL-like) checks data quality; it is not access control.
+- A proposer cannot approve their own proposals or facts (except admin).
+- A review requires reviewer permission in every project the change touches (the subject and object of a fact, the other side of pending facts of a rejected entity, the targets of a merge or synonym). A reviewer for only some projects of a workspace cannot approve or reject changes involving other projects. Denial reasons never name projects.
 
-## 4. 入力の安全性
+## 4. Input safety
 
-- **パス:** `..`、絶対パス、ドライブレター、制御文字を拒否します。シンボリックリンクはたどりません。
-- **サイズ:** ファイルごと・Skill ごとの上限があります（`max_file_size_bytes`, `max_skill_size_bytes`）。Skills Extension の配信は、仕様の上限（512 リソース、16 MiB）を超える Skill を出しません。
-- **秘密情報:** Skill の登録・更新、Wiki の作成・更新、経験の登録で、秘密鍵や API キーなどの形をした文字列を検出すると拒否します。
-- **Turtle:** 入力は 8 MiB・5,000 トリプルまで。未知の語彙は取り込まずに一覧で返します。取り込んだ内容はすべて提案（未承認）になります。
-- **スクリプト:** サーバーは Skill のスクリプトを実行しません。取得した Skill は信頼できない入力として扱うよう、`skill_get` が `trust_notice` を返します。
+- **Paths:** `..`, absolute paths, drive letters and control characters are rejected. Symbolic links are not followed.
+- **Size:** There are per-file and per-Skill limits (`max_file_size_bytes`, `max_skill_size_bytes`). Skills Extension delivery omits Skills over the spec's limits (512 resources, 16 MiB).
+- **Secrets:** Registering or updating a Skill, creating or updating a wiki article, and registering an experience are rejected when a string shaped like a private key, API key or similar is detected.
+- **Turtle:** Input is limited to 8 MiB and 5,000 triples. Unknown vocabulary is not imported but returned as a list. Everything imported becomes a proposal (unapproved).
+- **Scripts:** The server never runs Skill scripts. `skill_get` returns a `trust_notice` so that fetched Skills are treated as untrusted input.
 
-## 5. 他の MCP サーバーとの関係
+## 5. Relation to other MCP servers
 
-`skill_resolve_for_tool` と `prerequisite_ack` は**助言**です。本サーバーは他の MCP サーバーへの呼び出しを止められません。強制が必要な場合は、エージェント側のツール使用前フックや MCP ゲートウェイで、`skill_resolve_for_tool` の `ready` を確認してください。
+`skill_resolve_for_tool` and `prerequisite_ack` are **advisory**. This server cannot stop calls to other MCP servers. If enforcement is needed, check `ready` from `skill_resolve_for_tool` in an agent-side pre-tool-use hook or in an MCP gateway.
 
-## 6. 監査
+## 6. Audit
 
-登録、更新、公開、承認、分類、Workspace / ドメインの変更、Wiki 化、経験の登録・レビュー、事前準備の記録を `audit_logs` に残します（Web UI の Audit）。
+Registration, updates, publishing, approvals, classification, workspace / domain changes, wiki ingestion, experience registration and review, and prerequisite records are written to `audit_logs` (Audit in the Web UI).
 
-## 7. 運用上の注意
+## 7. Operational notes
 
-- 待ち受けは localhost か、Tailscale などのプライベートネットワークに限定してください。公開する場合は TLS 終端（`deploy/caddy`）を使ってください。
-- バックアップには DB とリポジトリの両方が必要です（[backup-restore.md](backup-restore.md)）。
+- Listen only on localhost or on a private network such as Tailscale. If you expose the server, terminate TLS in front of it (`deploy/caddy`).
+- Backups need both the database and the repository ([backup-restore.md](backup-restore.md)).

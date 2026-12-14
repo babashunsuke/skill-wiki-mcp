@@ -1,11 +1,11 @@
 # ARCHITECTURE
 
-skill-wiki-mcp は、AI エージェントの Agent Skills を集約・Wiki 化し、作業目的に合わせて必要な知識だけを MCP で返すサーバーです。単一の Go バイナリで動きます（CGO なし、SQLite 内蔵）。
+skill-wiki-mcp is a server that collects AI agents' Agent Skills, turns them into a wiki, and returns over MCP only the knowledge a task needs. It runs as a single Go binary (no CGO, embedded SQLite).
 
-## 1. 構成
+## 1. Structure
 
 ```text
-AI エージェント (Claude Code / Codex / Hermes / Pi / Kiro ...)
+AI agent (Claude Code / Codex / Hermes / Pi / Kiro ...)
         │  Streamable HTTP + Bearer Token
         ▼
 ┌────────────────────────────────────────────────────────────────┐
@@ -13,100 +13,102 @@ AI エージェント (Claude Code / Codex / Hermes / Pi / Kiro ...)
 │        │                    │ skills/list, skills/get,          │
 │        │                    │ resources/directory/read          │
 │        ▼                    ▼                                   │
-│  ロール別 mcp.Server (reader … admin の6種類、tools/list が異なる) │
+│  mcp.Server per role (6: reader … admin, each with its own      │
+│  tools/list)                                                    │
 │        │                                                        │
-│  tools_* ── access (ACL: Workspace × Project × Role × 信頼環境) │
+│  tools_* ── access (ACL: workspace × project × role × trust)    │
 │        │                                                        │
-│  store (SQLite: メタデータ、FTS5)    storage (Git: 原典、Wiki)    │
+│  store (SQLite: metadata, FTS5)    storage (Git: sources, wiki) │
 │                                                                 │
-│ /ui   html/template + HTMX Web UI（同じ ACL を使用）             │
+│ /ui   html/template + HTMX Web UI (same ACL)                    │
 └────────────────────────────────────────────────────────────────┘
 ```
 
-## 2. 知識の層
+## 2. Knowledge layers
 
-| 層 | 保存先 | 変更方法 |
+| Layer | Stored in | How it changes |
 |---|---|---|
-| Raw Sources（原典） | Git `raw/skills/{project}/{slug}/v{version}/`、`skill_versions`, `skill_files` | 変更不可。新バージョンを追加する |
-| LLM Wiki | Git `wiki/{category}/{slug}.md`（default 以外は `workspaces/{workspace}/wiki/...`）、`wiki_articles`, `wiki_revisions` | `wiki_create/update` または ingest。すべて出典付き |
-| Published Skills | Git `published/skills/...`、`skills.published_version` | `skill_publish`（publisher）。Agent Skills 形式を検証 |
-| Policies / Prerequisites | `skill_type = policy / prerequisite` の Skill | `skill_review`（reviewer）で承認されたものだけが有効 |
-| Experiences | `experiences`, `experiences_fts` | `experience_register` は unverified。reviewer が検証 |
+| Raw Sources | Git `raw/skills/{project}/{slug}/v{version}/`, `skill_versions`, `skill_files` | Immutable. Add a new version |
+| LLM Wiki | Git `wiki/{category}/{slug}.md` (`workspaces/{workspace}/wiki/...` outside default), `wiki_articles`, `wiki_revisions` | `wiki_create/update` or ingest. Always with sources |
+| Published Skills | Git `published/skills/...`, `skills.published_version` | `skill_publish` (publisher). Validates the Agent Skills format |
+| Policies / Prerequisites | Skills with `skill_type = policy / prerequisite` | Effective only when approved with `skill_review` (reviewer) |
+| Experiences | `experiences`, `experiences_fts` | `experience_register` creates them unverified; a reviewer verifies them |
 | Ontology | `onto_classes`, `onto_properties`, `onto_versions` | `ontology_propose` → `ontology_review` → `ontology_publish` |
-| Knowledge Graph | `graph_entities`, `graph_facts` | 既存データから自動生成（システムグラフ）＋ `graph_propose_facts` → `graph_review_facts`。推論結果は根拠付き |
+| Knowledge Graph | `graph_entities`, `graph_facts` | Generated from existing data (system graph) plus `graph_propose_facts` → `graph_review_facts`. Inferred results carry justifications |
 
-**正本の方針:** ファイル内容（SKILL.md、関連ファイル、Wiki 本文）の正本は Git です。管理用メタデータ（Workspace、ドメイン、種別、承認、関連、コンテキスト、経験）の正本は SQLite です。SKILL.md は書き換えないので、標準 Agent Skills との互換が保たれます。
+**Source of truth:** Git is the source of truth for file contents (SKILL.md, related files, wiki text). SQLite is the source of truth for management metadata (workspaces, domains, types, approvals, relations, contexts, experiences). SKILL.md is never rewritten, which keeps compatibility with standard Agent Skills.
 
-## 3. 情報分離
+## 3. Isolation
 
-- **Workspace** が分離の単位です。プロジェクトは必ず1つの Workspace に属します（`projects` テーブル）。そのため `skill://{project}/{slug}/{path}` の URI は変わりません。
-- すべての読み取りは `access.ACL()` が作る SQL 条件で絞ります。権限のない対象は「存在しない」と同じ応答にします（存在の有無を漏らさない）。
-- `require_trusted_agent` の Workspace は、`trusted_environment: true` のトークンにしか見えません（業務情報を未承認の LLM 環境に渡さないため）。
-- Wiki 記事は同じ Workspace の Skill しか出典にできません。ingest セッションも1つの Workspace に固定されます。
-- `index.md` と `changelog.md` は全 Workspace を含むため、`wiki_read` や `wiki://index` では呼び出し元の権限で毎回作り直して返します。
+- The **workspace** is the unit of isolation. Every project belongs to exactly one workspace (`projects` table), so `skill://{project}/{slug}/{path}` URIs do not change.
+- Every read is filtered by the SQL conditions built by `access.ACL()`. An object the caller has no permission for gets the same response as a nonexistent one (existence is not leaked).
+- A `require_trusted_agent` workspace is visible only to tokens with `trusted_environment: true` (to keep business information away from unapproved LLM environments).
+- A wiki article can cite only Skills in the same workspace. An ingest session is also fixed to one workspace.
+- `index.md` and `changelog.md` cover every workspace, so `wiki_read` and `wiki://index` rebuild them with the caller's permissions on every request.
 
-## 4. ロールと Tools の出し分け
+## 4. Roles and tool visibility
 
-`reader < contributor < editor < reviewer < publisher < admin` の6段階です。サーバー内部ではロールごとに `mcp.Server` を持ち、トークンの最大ロールに応じて切り替えます。そのため reader の `tools/list` には読み取り系の Tools だけが出ます（コンテキスト消費とツール誤選択の削減）。さらに各ハンドラでも、対象の Workspace / Project に対する権限を検査します。
+There are six levels: `reader < contributor < editor < reviewer < publisher < admin`. Internally the server holds one `mcp.Server` per role and picks one by the token's highest role, so a reader's `tools/list` shows only read tools (less context use and fewer wrong tool choices). Every handler also checks the caller's permission on the target workspace / project.
 
 ## 5. Context Resolver
 
 ```text
 context_resolve(task, project, domains?, agent, environment)
-  ├─ Workspace を決定（プロジェクト → Workspace、または既定）
-  ├─ ドメイン: 指定がなければ task から推定（domain_suggest と同じ処理）
-  ├─ policy / prerequisite: applies_to（projects/domains/keywords/agents）、有効期間で判定
-  │    ├─ 未承認の required → blocked
-  │    ├─ conflicts_with: priority の高い方を採用。同順位なら blocked
-  │    └─ supersedes: 置き換えられた方を除外
-  ├─ 参照 Skill: ドメイン内を検索 → 足りなければ Workspace 全体（max_results で制限）
-  ├─ 依存 Skill（depends_on）を追加、循環を警告
-  ├─ Wiki、Experience（unverified は trust で明示）
-  └─ contexts テーブルに保存（2時間、トークン単位）→ context_id
+  ├─ Decide the workspace (project → workspace, or the default)
+  ├─ Domains: if not given, inferred from the task (same as domain_suggest)
+  ├─ policy / prerequisite: matched by applies_to (projects/domains/keywords/agents) and validity period
+  │    ├─ required but not approved → blocked
+  │    ├─ conflicts_with: the higher priority wins; a tie is blocked
+  │    └─ supersedes: the superseded one is dropped
+  ├─ Reference Skills: search within the domains → the whole workspace if not enough (limited by max_results)
+  ├─ Add dependencies (depends_on), warn on cycles
+  ├─ Wiki, experiences (unverified ones are marked in trust)
+  └─ Save in the contexts table (2 hours, per token) → context_id
 ```
 
-- 方針と必須の事前準備は `max_results` で切り捨てません。
-- コンテキストはサーバー全体の状態にせず、`context_id` ごとに保存します。同じトークンが複数のコンテキストを同時に使えます。
-- `skill_resolve_for_tool` は `tool_bindings`（server/tool/operation、ワイルドカード可）で事前準備を探し、`prerequisite_acks` の `completed` で完了を判定します。`retrieved`（読んだだけ）は完了扱いにしません。
-- この判定は**助言（advisory）**です。他の MCP サーバーへの呼び出しを本サーバーが止めることはできません。強制が必要なら、エージェントのフックや MCP ゲートウェイで行ってください。
+- Policies and required prerequisites are never cut by `max_results`.
+- A context is not server-wide state; it is stored per `context_id`. One token can use several contexts at once.
+- `skill_resolve_for_tool` finds prerequisites through `tool_bindings` (server/tool/operation, wildcards allowed) and treats them as done by `completed` in `prerequisite_acks`. `retrieved` (only read) does not count as done.
+- This check is **advisory**. This server cannot stop calls to other MCP servers. If enforcement is needed, do it in agent hooks or an MCP gateway.
 
-## 6. 検索
+## 6. Search
 
-- 1語のクエリ: FTS5 trigram のフレーズ検索（bm25）。3文字未満は LIKE。
-- 複数語・自然文: `store.ExtractTerms` で語に分けます（英数字 / カタカナ / 漢字 / ひらがなで区切り、ひらがなとストップワードは除外、4文字以上の漢字列は2文字ずつにも分割）。項目ごとの重み（name 5、tags 3、description 3、domain 2、本文 1）に、語の網羅率を掛けて並べます。結果には `matched_terms` が付きます。
-- 任意で OpenAI 互換 Embedding による意味検索（hybrid / semantic）を使えます。意味検索の結果も同じ ACL とフィルタで再検査します。
+- Single-term queries: FTS5 trigram phrase search (bm25). Under 3 characters, LIKE.
+- Multiple terms or natural sentences: `store.ExtractTerms` splits them into terms (boundaries between ASCII alphanumerics / katakana / kanji / hiragana; hiragana and stop words are dropped; kanji runs of 4 or more characters are also split into 2-character pieces). Results are ranked by per-field weights (name 5, tags 3, description 3, domain 2, body 1) multiplied by term coverage. Results include `matched_terms`.
+- Optional semantic search (hybrid / semantic) with OpenAI-compatible embeddings. Semantic results are re-checked with the same ACL and filters.
 
-## 7. Skills Extension（SEP-2640）
+## 7. Skills Extension (SEP-2640)
 
-go-sdk v1.9.1 は Skills Extension に対応していません。未知のメソッド名も拒否します。そのため `skills/list`、`skills/get`、`resources/directory/read` は HTTP ミドルウェアで処理し、ファイルは標準の `resources/read`（`skill://` テンプレート）で返します。詳細は [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md) を参照してください。
+go-sdk v1.9.1 does not support the Skills Extension and rejects unknown method names. So `skills/list`, `skills/get` and `resources/directory/read` are handled in HTTP middleware, and files are served through the standard `resources/read` (`skill://` template). See [SKILLS_EXTENSION.md](SKILLS_EXTENSION.md).
 
 ## 8. Bootstrap Skills
 
-`bootstrap-skills/` の11の SKILL.md はバイナリに埋め込まれています（オントロジー関連の5件を含む）。
+The 11 SKILL.md files in `bootstrap-skills/` are embedded in the binary (including 5 about the ontology).
 
-- `skill-wiki-mcp bootstrap-skills -dir .claude/skills` でローカルに展開できます（MCP 接続前に使えるので循環依存がありません）。
-- サーバー起動時に `default` Workspace の `skill-wiki` プロジェクトへ登録・公開されます。内容が変わったときだけ新バージョンになります（`server.disable_bootstrap_skills: true` で無効化）。
+- `skill-wiki-mcp bootstrap-skills -dir .claude/skills` writes them locally (usable before connecting over MCP, so there is no circular dependency).
+- At startup they are registered and published in the `skill-wiki` project of the `default` workspace. A new version is created only when the content changes (disable with `server.disable_bootstrap_skills: true`).
 
-## 9. Ontology と Knowledge Graph
+## 9. Ontology and Knowledge Graph
 
-- オントロジー（RDFS クラス・プロパティ、SKOS ドメイン）とグラフ（S-P-O と来歴）を SQLite に持ちます。詳細は [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) と [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md)。
-- `context_resolve` はグラフで関連する Skill・記事・互換性を経路と理由付きで加えます。方針・事前準備の判定には使いません。
-- ストレージは `store.GraphBackend`、推論は `ontology.Reasoner` で抽象化しています。
+- The ontology (RDFS classes and properties, SKOS domains) and the graph (S-P-O with provenance) are stored in SQLite. See [ONTOLOGY_DESIGN.md](ONTOLOGY_DESIGN.md) and [KNOWLEDGE_GRAPH_DESIGN.md](KNOWLEDGE_GRAPH_DESIGN.md).
+- `context_resolve` uses the graph to add related Skills, articles and compatibility information, with paths and reasons. It is not used to decide policies or prerequisites.
+- Storage is abstracted by `store.GraphBackend`, and inference by `ontology.Reasoner`.
 
-## 10. 主なパッケージ
+## 10. Main packages
 
-| パッケージ | 役割 |
+| Package | Role |
 |---|---|
-| `cmd/skill-wiki-mcp` | 起動、`push`、`bootstrap-skills` サブコマンド |
-| `internal/auth` | トークン、ロール、Grant、Capability、Web セッション |
-| `internal/access` | Principal → `store.ACL`（信頼環境の除外を含む） |
-| `internal/store` | SQLite。Skill、Wiki、ドメイン、Workspace、関連、コンテキスト、経験、検索 |
-| `internal/storage` | Git リポジトリへのファイル保存 |
-| `internal/ingest` | Wiki 化セッション（ステージング → 一括確定） |
-| `internal/skillmd` | SKILL.md の frontmatter 解析と Agent Skills 形式の検証 |
-| `internal/rdf` | RDF の項とトリプル、Turtle の読み書き（サブセット） |
-| `internal/ontology` | スキーマのモデル、推論（OWL 2 RL 規則のサブセット）、検証。ストレージ非依存 |
-| `internal/mcpserver` | MCP Tools、Resources、Skills Extension、Bootstrap 同期、Semantic Context |
+| `cmd/skill-wiki-mcp` | Startup; `push`, `bootstrap-skills` and `token` subcommands |
+| `internal/auth` | Tokens, roles, grants, capabilities, Web sessions |
+| `internal/access` | Principal → `store.ACL` (including trusted-environment exclusion) |
+| `internal/store` | SQLite: Skills, wiki, domains, workspaces, relations, contexts, experiences, search |
+| `internal/storage` | File storage in the Git repository |
+| `internal/ingest` | Wiki ingestion sessions (staging → commit at once) |
+| `internal/skillmd` | SKILL.md frontmatter parsing and Agent Skills format validation |
+| `internal/rdf` | RDF terms and triples, Turtle reading and writing (subset) |
+| `internal/ontology` | Schema model, inference (subset of OWL 2 RL rules), validation. Storage independent |
+| `internal/mcpserver` | MCP tools, resources, Skills Extension, Bootstrap sync, semantic context |
 | `internal/web` | Web UI |
-| `bootstrap-skills` | 埋め込み Bootstrap Skills |
-| `migrations` | スキーマ（001 初期、002 Embedding、003 知識モデル、004 オントロジーとグラフ） |
+| `internal/version` | Build version |
+| `bootstrap-skills` | Embedded Bootstrap Skills |
+| `migrations` | Schema (001 initial, 002 embeddings, 003 knowledge model, 004 ontology and graph, 005 graph sync, 006 per-workspace wiki slugs) |
