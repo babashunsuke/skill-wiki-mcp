@@ -1,6 +1,6 @@
 # BACKLOG — open items
 
-Updated: 2026-12-13 / Target: `main` cfaefd8
+Updated: 2026-12-14 / Target: `main` 64ca720 (v0.6.0)
 
 This collects the "not verified", "not implemented" and "known limitation" notes spread across the documents, plus improvements noticed during implementation. See the linked documents for details.
 
@@ -66,7 +66,7 @@ Priority: **High** = affects use or safety / **Medium** = operations or quality 
 |---|---|---|---|
 | O1 | GitHub Actions shows Node.js 20 deprecation warnings (`actions/checkout@v4` and others). Update when new major versions are released | Low | `.github/workflows/` |
 | O2 | The Web UI loads htmx from unpkg. Closed networks need it bundled | Low | `internal/web/web.go` |
-| O3 | The latest GitHub release is still v0.5.0, with no `.deb` attached (PRs #6–#13 are not in it). Pushing a tag makes the release workflow attach the `.deb` too | Medium | `.github/workflows/release.yml` |
+| O3 | ~~The latest GitHub release is still v0.5.0, with no `.deb` attached~~ **Resolved**: v0.6.0 released with the `.deb`, tar.gz, zip and checksums (the release workflow runs on `v*` tags) | — | `.github/workflows/release.yml` |
 | O4 | `/ui/` (with a trailing slash) returns 404. `/ui` works | Low | `internal/web/web.go` |
 | O5 | Adding or removing even one token requires editing the configuration file and restarting (`skill-wiki-mcp token` only prints the entry to paste) | Low | [SETUP.md](SETUP.md) |
 | O6 | ~~Initial setup is hard to follow~~ **Resolved**: `setup:` hints in `systemctl status` on startup failure (PR #10); admin token created at install, and `skill-wiki-mcp token` (PR #11) | — | [SETUP.md](SETUP.md) |
@@ -75,6 +75,5 @@ Priority: **High** = affects use or safety / **Medium** = operations or quality 
 ## Suggested order
 
 1. **V1, V2** (real connections from Hermes / Pi / Kiro): top priority, because they are prerequisites for use
-2. **O3** (cut a release): makes the `.deb` available for hands-on checks
-3. **V3** (small LLM evaluation) and **T1, T2**
-4. The remaining low-priority items
+2. **V3** (small LLM evaluation) and **T1, T2**
+3. The remaining low-priority items
