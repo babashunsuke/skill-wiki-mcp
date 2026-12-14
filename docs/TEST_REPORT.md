@@ -35,7 +35,7 @@ No verification was done with real agents or small LLMs. Such items are marked *
 | Agent Skills format validation on publish | Pass | `…/publish_validates_the_Agent_Skills_format`, `TestValidate` |
 | Compatibility with existing MCP tools | Pass | Existing tests pass with unchanged inputs. For changes, see "Compatibility" in MCP_TOOLS.md |
 | Migration from an existing database | Pass | `TestMigrationUpgradesExistingDatabase` (data kept, applying twice changes nothing) |
-| Connection from Hermes, Pi, Kiro | **Not verified** | Not done for lack of real environments (AGENT_INTEGRATION.md) |
+| Connection from Hermes, Pi, Kiro | Pass except Kiro (2026-12-14) | See "Real agent connections" below. Kiro **not verified** |
 | Preventing illegal file access | Pass | `TestValidateRelativePath`, `TestEnsureNoSymlink`, `TestPhase1EndToEnd` (4) |
 | Authentication and authorization | Pass | `TestAuthenticatorMiddleware`, `TestPhase1EndToEnd` (7), `…/tools_are_filtered_by_role`, separation of approval (cannot approve your own version) |
 | Refusing secrets | Pass | `TestScanSecrets`, `TestPhase1EndToEnd` (4), `…/experiences_start_unverified_and_refuse_secrets` |
@@ -50,7 +50,7 @@ No verification was done with real agents or small LLMs. Such items are marked *
 
 ## Not done / future work
 
-1. Real connections and Skills Extension use from Hermes, Pi, Kiro, Claude Code and Codex
+1. ~~Real connections from Hermes, Pi, Kiro, Claude Code and Codex~~ Done on 2026-12-14 except Kiro (see "Real agent connections" below). No client uses the Skills Extension yet
 2. Accuracy of search, tool selection and the Context Resolver with small local LLMs (e.g. 7B–14B class)
 3. End-to-end test of source update → stale detection → re-ingest
 4. End-to-end test of restoring from a backup
@@ -81,7 +81,7 @@ No verification was done with real agents or small LLMs. Such items are marked *
 | Workspace isolation | Pass | `TestSystemGraphSyncAndVisibility` (hidden per project, no inference through hidden entities, counts), `…/workspace_isolation` (search, get, export, query, writes, cross-workspace facts), `…/web_UI_pages`, impact analysis counts |
 | Compatibility with existing features | Pass | All existing tests. Every new input to existing tools is optional |
 | Semantic Context Resolver | Pass | `…/semantic_context_resolution` (matched entities, paths and reasons, warnings on conflicts with the environment, `expand_graph`) |
-| Hermes, Pi, Kiro | **Not verified** | Not done for lack of real environments |
+| Hermes, Pi, Kiro | Connection only (2026-12-14) | Hermes and Pi connect (see "Real agent connections" below); their use of graph tools is **not verified**. Kiro **not verified** |
 | Small local LLMs using graph tools | **Not verified** | Not done |
 
 ### Follow-up fixes (graph freshness, review permissions, and later changes)
@@ -108,3 +108,33 @@ No verification was done with real agents or small LLMs. Such items are marked *
 - Performance with graphs of tens of thousands of statements
 - Connection to external triple stores and reasoners (interfaces only)
 - OWL / SHACL / SPARQL conformance tests (out of scope, since conformance is not claimed)
+
+---
+
+# Real agent connections
+
+- Date: 2026-12-14
+- Server: the installed `.deb` (0.5.0+28.gcfaefd8) and a scratch instance built from this branch, with a **reader** token
+- Method: each agent was run non-interactively with a project-local or temporary configuration and asked to call `server_capabilities`, `context_resolve` and `skill_get`. A logging proxy between client and server recorded the JSON-RPC methods and the `initialize` capabilities. LLMs: Claude Code with Sonnet / Haiku, Codex with its default model, Hermes and Pi with a local model (qwen4 class, via the user's own LLM server)
+
+| Agent | MCP connection | Tools seen (reader) | Bootstrap Skills loaded | Skills Extension | Result |
+|---|---|---|---|---|---|
+| Claude Code 2.1.346 | `.mcp.json`, Streamable HTTP | 40 | `.claude/skills/` | Not declared, not called | Pass |
+| Codex 0.177.3 | `mcp_servers.*.url` + `bearer_token_env_var` | 40 | Not checked | Not declared, not called | Pass (see note 1) |
+| Hermes 0.23.4 | `config.yaml` `mcp_servers` | 40 | Profile `skills/<category>/` | Not declared, not called | Pass (see note 2) |
+| Pi 1.10.0 | `.pi/mcp.json` (`pi mcp add -l`) | 40 | `.pi/skills/` | Not declared, not called | Pass |
+| Kiro CLI 3.6.2 | — | — | — | — | **Not verified** (not logged in) |
+
+| Check | Result |
+|---|---|
+| Claude Code PreToolUse hook (`deploy/mcp-clients/claude-code-pretooluse.py`) with a required prerequisite bound to `builtin/bash` | Pass: `echo hello` was denied; the agent read the prerequisite with `skill_get`, called `prerequisite_ack` with the `context_id` from the deny message, and the retried command ran |
+| Hook passes tools without bindings and never gates skill-wiki's own tools | Pass (by hand) |
+| `skills/list` / `skills/get` called directly on the server | Pass (11 Skills, `resultType: complete`) |
+| Read tools annotated `readOnlyHint` (`context_resolve`, `prerequisite_ack`: `destructiveHint: false`), `openWorldHint: false` | Pass: `…/read_tools_are_annotated_read-only`; Codex then calls them without approval |
+
+Notes:
+
+1. Before the annotations, Codex asked for approval for every skill-wiki tool, and `codex exec` rejected the calls. With the annotations they run; on older servers set `default_tools_approval_mode = "approve"`.
+2. Hermes resolves `${VAR}` in MCP headers only from the profile's `.env` or a secret source, not from the shell environment (`hermes mcp test` does read the shell environment).
+3. `context_resolve` for "write a Go unit test" recommended unrelated Skills that matched only "go" or "test" (e.g. `ontology-maintenance`). Search accuracy remains backlog item V3.
+4. The small local models are not evaluated here; they only drove the agents.

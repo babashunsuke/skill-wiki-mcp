@@ -172,11 +172,34 @@ func (s *Server) serverFor(ctx context.Context) *mcp.Server {
 
 // addTool registers a tool on every server whose level is at least min.
 func addTool[In, Out any](s *Server, min auth.Capability, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	if t.Annotations == nil {
+		t.Annotations = toolAnnotations(min, t.Name)
+	}
 	for lvl, srv := range s.servers {
 		if lvl >= min {
 			mcp.AddTool(srv, t, h)
 		}
 	}
+}
+
+// additiveReadTools need only read permission but record something: a
+// context (context_resolve) or an acknowledgement (prerequisite_ack).
+var additiveReadTools = map[string]bool{"context_resolve": true, "prerequisite_ack": true}
+
+// toolAnnotations gives clients the hints they use to decide whether a call
+// needs the user's approval (Codex, for example, asks for every call of a
+// tool without them). Read tools are read-only; every tool works only on this
+// server's own data, so none is open-world. Write tools keep the default
+// (may be destructive).
+func toolAnnotations(min auth.Capability, name string) *mcp.ToolAnnotations {
+	a := &mcp.ToolAnnotations{OpenWorldHint: new(false)}
+	switch {
+	case min == auth.CapRead && additiveReadTools[name]:
+		a.DestructiveHint = new(false)
+	case min == auth.CapRead:
+		a.ReadOnlyHint = true
+	}
+	return a
 }
 
 // errNotFound is returned when a resource does not exist OR is not visible

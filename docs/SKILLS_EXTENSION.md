@@ -52,4 +52,4 @@ Workspaces, knowledge domains, Skill types, policies, prerequisites, tool associ
 
 - Change notifications (`notifications/...`): not implemented, because the spec does not define them.
 - Following changes from the spec's Beta to Final: not verified.
-- Use of the Skills Extension from real clients (Claude Code, Codex, Hermes, Pi, Kiro): **not verified** ([AGENT_INTEGRATION.md](AGENT_INTEGRATION.md)). Tests use hand-written JSON-RPC calls.
+- Use of the Skills Extension from real clients: as of 2026-12-14, Claude Code 2.1.346, Codex 0.177.3, Hermes 0.23.4 and Pi 1.10.0 neither declare the extension in `initialize` nor call `skills/list` / `skills/get`; they use the server's own tools (`skill_list`, `skill_get`). Kiro is **not verified**. So use through the extension by a real client is still **not verified** ([AGENT_INTEGRATION.md](AGENT_INTEGRATION.md)). Tests use hand-written JSON-RPC calls.
